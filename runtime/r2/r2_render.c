@@ -677,7 +677,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                 uint32_t i = pc[c].first;
                 const gpu_r2_draw* d = &dr[i];
                 const r2_mesh* m = r2_mesh_get(d->mesh);
-                if (tess && tess_mesh(m, fba) && !((st >> 13) & 1)) {   /* (chars) */
+                if (tess && tess_mesh(m, fba)) {   /* (chars; guard-band entries too: r2_tess.hlsl culls what r2_gs_clip would) */
                     r2g_bind_pipe(R.d, R.tsp[etex][0][disc ? (in->msaa > 1 ? 2 : 0) : 1]);
                     R.tess_draws++;
                 } else
@@ -721,7 +721,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
             n++;
             continue;
         }
-        if (tess && tess_mesh(m, fba) && !((st >> 13) & 1)) {   /* (chars) smoother characters */
+        if (tess && tess_mesh(m, fba)) {   /* (chars) smoother characters (guard-band entries too) */
             r2g_bind_pipe(R.d, R.tsp[etex][0][(st >> 14) & 1 ? (in->msaa > 1 ? 2 : 0) : 1]);
             R.tess_draws++;
         } else

@@ -53,7 +53,8 @@ struct R2T {                             // a control point: R2O's fields and th
     float3 op : OPOS;                    // the object-space position (skinned, plain floats)
     float4 sn : SNRMV;                   // the smooth normal (object space, unit; skinned) and the weight (0: no displacement)
     float3 mp : MPOS;                    // the screen model's position of op: surface pixels x, y, GS Z
-    uint4 ex : EXTRA;                    // the entry's fdata offset, the segment record, 1: a skipped / padding vertex
+    uint4 ex : EXTRA;                    // the entry's fdata offset, the segment record, 1: a skipped / padding vertex,
+                                         // 1: outside the VU's guard band
 };
 
 // the entry's world x clip and the frame's screen model (gpu_r2_frame: ax, bx, ay, by, az, bz) in plain floats: surface
@@ -107,7 +108,9 @@ R2T r2t_control(R2V i, uint snrm) {
     t.op = p;
     t.sn = float4(nn > 1e-12 ? n * rsqrt(nn) : float3(0.0, 0.0, 1.0), a);
     t.mp = r2t_model(eb, sg, p);
-    t.ex = uint4(eb, so, (o.pos.x == 2.0 && o.pos.y == 2.0) ? 1u : 0u, 0u);
+    // (entries crossing the VU's guard band: a vertex outside |x|, |y|, |z| <= w - the VU clipper's own fans draw that
+    // triangle, r2_gs_clip only the ones inside; the hull stage culls it likewise)
+    t.ex = uint4(eb, so, (o.pos.x == 2.0 && o.pos.y == 2.0) ? 1u : 0u, r2_outcode(clip) != 0u ? 1u : 0u);
     return t;
 }
 
@@ -162,7 +165,8 @@ float r2t_edge(R2T a, R2T b) {
 
 R2TF r2_hs_tess_const(InputPatch<R2T, 3> p) {
     R2TF f;
-    if ((p[0].ex.z | p[1].ex.z | p[2].ex.z) != 0u) {        // (a skipped batch / padding: no triangle, as before)
+    if ((p[0].ex.z | p[1].ex.z | p[2].ex.z | p[0].ex.w | p[1].ex.w | p[2].ex.w) != 0u) {   // (a skipped batch, padding or
+                                         // a triangle not inside the guard band: none, as before)
         f.e[0] = 0.0; f.e[1] = 0.0; f.e[2] = 0.0; f.ins = 0.0;
         return f;
     }
