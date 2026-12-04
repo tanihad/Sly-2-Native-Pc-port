@@ -437,3 +437,53 @@ gfx_stress_gate -Cold PASS (1898 changes, 0 crashes, 382 nets) and warm PASS (19
 "first run with the update" row: <= 3 frames 536, 4-63 247, 64-255 123; GPU + present p99 8.79, max 12.57 ms).
 Tests' traps: the frame dumps (dump:<n>) write nothing at 165 fps (interpolated pictures) - use 120; unit suite shot
 fails when the PC is loaded (passes quiet).
+## Water reflections (branch next/water, 2026-12-04)
+
+Owner's queue item 2: reflections on the game's water in Look = Reimagined, the game's own water look kept underneath,
+Faithful / Retro unchanged. Code: runtime/gpu/gpu_water.h (included by gpu_reim.h), shaders/water.hlsl, r2.hlsl
+R2_WATER, r2_render.c water_mask, r2_mesh.c R2_MF_WATER.
+
+### How Sly 2 draws its water (survey with debug builds, see "Findings" in notes/wip/water.md)
+
+- **Static water layers** (the m2 boardroom pool, the ep1 hub's fountain basin): R2-native prelit props, several flat
+  stacked layers (the m2 pool: 00F1CE20 / D5F0 / DD30 at z 8..9, vertex alpha 19..32, plus a rippled rim layer, alpha 67).
+  Pass A blends (Cs - Cd) As + Cd with every vertex alpha below the alpha test's AREF (TEST 0x717EB: GEQUAL 126, AFAIL
+  FB_ONLY): every fragment fails the test, so the colour is blended in and **no Z is written** - the picture's depth there
+  is the pool floor. The part crossing the VU guard band near the camera is drawn by the VU clipper's fans (same entry).
+- **Waterfalls**: lit-routine meshes with the view-dependent alpha routine 0x13F0 ([15].w); the R2 decoder leaves them on
+  the exact path (hiding them in-game removes the falls, the pool stays).
+- **Large / animated water** (ep7 boat hack harbour; most likely the canals / rivers / lakes elsewhere): NOT a translucent
+  R2 layer (the debug paint of translucent pass-A vertices shows none on the sea). The decoder logs ~380 failed re-decodes
+  per run of lit-routine meshes whose DMA content changes from frame to frame (R2M_VERTEX, retried every 2 s): animated
+  meshes on the exact path, consistent with wave-animated water. Not covered (see "Open").
+- **No reflection of the game's own** on these waters: no environment map, no mirrored geometry (the mask pass logs the
+  frame's mirrored entries, det < 0: 2..25 per run of 0.4-3 M entries, i.e. single mirrored props, never a mirrored scene).
+
+### What it does (Reimagined only; PS2_REIM_WATER=0 = none)
+
+1. **Classification at decode** (r2_mesh.c): a sub-batch is a water layer (pass A mflags bit 24, R2_MF_WATER) when it is
+   unlit, its pass A takes colour A, blends 0x44, has the alpha test GEQUAL / GREATER with AFAIL FB_ONLY and every vertex
+   alpha in 8 .. AREF - 1. No shader of the game's own draws reads the bit (Faithful's 344 compiled shaders are
+   byte-identical, block compare; 6 new permutations).
+2. **Water mask** (gpu_water.h reim_water_mask, r2_render.c water_mask): the frame's R2 segments' pass-A draws of meshes
+   with a water layer, again from the camera (the game-lit mask's mapping), half res, depth = 1 / view depth (GEQUAL: the
+   nearest water surface), every triangle (also those the VU clips near the camera); the pixel shader keeps faces within
+   ~27 degrees of flat (no falls, glass, upright translucent cards).
+3. **Rays** (water.hlsl ps_reim_wssr, half res): from the water point (rebuilt from the mask's depth) along the view ray
+   mirrored about the surface normal - flat, tilted by three slow travelling waves in world space (wavelengths 230 / 131 /
+   83 units, slopes <= ~0.07, flat beyond ~6000 units: no aliasing far away) - marched in the picture's half-res view depth
+   (24 steps, denser near the surface, 4 refinements, thickness max(60, 5 % of the depth)). Hit: the picture's colour
+   there; the ray leaving into the sky: the sky over there; confidence fades towards the ray's end (3000 units) and the
+   picture's edges.
+4. **Filter** (ps_reim_wtaa, half res): a 3 x 3 tent over the water texels, then last frame's result at the same water
+   point (reprojected with last frame's world x clip), clamped to this frame's neighbourhood range, 85 % history.
+5. **Blend** (ps_reim_wcomp, full res, before the bloom: reflected lamps glow and the grade treats them as the rest of the
+   picture): where the water is in front of the picture's own depth (1 / depth of the plane interpolated from the
+   half-res mask: exact for a plane), picture = lerp(picture, reflection, k), k = min(Fresnel (F0 0.10, Schlick) x
+   strength x lerp(0.4, 1, confidence), 0.8); where no ray hit, the scene's smoothed sky colour (statistics texel 1).
+   The camera at or under the surface: none.
+
+Switches: PS2_REIM_WATER=0, PS2_REIM_X=32768 with PS2_GPU_AB_R8=4096 (A none / B reflections in one run; with
+PS2_REIM_WATER_AB=1 the A phases still compute them, unshown: a fair stability A/B), _K (1.0), _F0 (0.10), _RIPPLE (1.0),
+_LEN (3000), _HIST (0.85), _SKY (0.4), _MAX (0.8), PS2_REIM_WATER_DBG=1 (mask, magenta) / 2 (the reflection alone) / 3
+(confidence green, weight blue); PS2_REIM_LOG=1: a reim-water line every 600 water frames. GPU profile "reim-water".

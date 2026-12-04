@@ -33,9 +33,18 @@ switch; temporally stable; <= +0.4 ms GPU in a water scene on the owner's settin
   gpu_water.h (mask + passes, env, A/B bit 32768); gpu_reim.h hooks (include, mask after litmask, reflections before the
   bloom, release); gpu_exec.c PR_REIM_WA "reim-water".
 
+- Pictures: m2 pool (DBG=1 mask covers the whole pool incl. the near part, not Sly / falls; DBG=2 shows the mirrored pool
+  edge, Sly, the falls with a gentle ripple), ep1 hub fountain basin (mask magenta). m7 boat hack harbour and m3 waterbug
+  fountain: NO mask on the water (m7: green debug shows no translucent R2 layer on the sea; ~380 R2M_VERTEX re-decode
+  failures per run of lit-routine meshes whose DMA changes per frame = animated water on the exact path, not covered).
+- Stability A/B (build\water\tools\wstab.ps1, m2 pool, 120 fps, PS2_REIM_WATER_AB=1, 1280x720): whole picture flicker per
+  motion B/A 1.07x (thr 3), dark 1.006x, thr 12 0.93x; lower half (the water) thr 3 1.14x, thr 6 0.95x, thr 12 0.81x;
+  pops 4.14 -> 4.01. (60 fps runs repeat pictures under load: phases mislabelled - use 120.)
+- Gates so far (code fc4aff5 + sky 0.4): run_tests 21 PASS 0 FAIL; units 27/28 exit 0 (shot: "picture content" = the
+  known loaded-PC flake, rerun quiet); gpu_diff_all 28/28; Faithful shaders byte-identical (344, 6 new).
+
 ## In progress
-- First picture check of the reflections (m2_boardroom pool); surveys of ep1 hub / m1_follow / m7_boat_hack with the
-  green debug (which water is a translucent R2 layer).
+- m9_exact S1+S3 -Game (base build\m9base\gs_replay.exe = main's), cost (waiting for the GPU lock, held by hdr).
 
 ## Next
 1. Look at the reflections (m2 pool, ep1 fountain), tune strength / F0 / ripple; DBG views.
