@@ -1344,7 +1344,7 @@ static void present_fit(int aw, int ah, int scaler) {
     if (!P.rtv) return;                          /* (hdr: a failed swap chain change left no back buffer) */
     if (hout) {
         hdr_present_picture(hout, aw, ah, scaler);
-        hdr_dump(hout, t0);
+        hdr_dump(hout, aw, ah, scaler);
     } else {
     static const float black[4] = { 0, 0, 0, 1 };
     ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, P.rtv, black);

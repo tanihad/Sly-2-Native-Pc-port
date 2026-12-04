@@ -28,7 +28,9 @@
  *            _POW / _SATW, PS2_HDR_HEADLESS=<paper>:<peak>[:scrgb] (a headless run presents as to an HDR display: the
  *            offscreen target in the HDR format - measurements), PS2_HDR_DUMP=<dir> + PS2_HDR_DUMP_AT=<vblank>:<n>[:<stride>]
  *            (HDR presents as nits: hdr_<n>.pfm; the SDR picture sdr_<n>.ppm, the HUD mask mask_<n>.pgm; scripts/hdr_check.c), PS2_HDR_LOG=1,
- *            in-run A/B (headless): PS2_GPU_AB=<frames> PS2_GPU_AB_R8=16384 (SDR in A phases, HDR in B). */
+ *            in-run A/B (headless): PS2_GPU_AB=<frames> PS2_GPU_AB_R8=16384 (SDR in A phases, HDR in B); the switch under
+ *            stress (windowed): PS2_HDR_FORCE=1 (the display taken as in HDR mode; scRGB presents on any display, DWM maps
+ *            it) + PS2_HDR_TOGGLE=<n> (HDR on / off every n presents). */
 #include <dxgi1_6.h>
 
 static const IID hdr_IID_IDXGIFactory1 = { 0x770aae78, 0xf26f, 0x4dba, { 0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87 } };
@@ -37,6 +39,8 @@ static const IID hdr_IID_IDXGISwapChain3 = { 0x94d99bdb, 0xf1f8, 0x4ab0, { 0xb2,
 
 extern int gpu_hdr_ab_on(void) __attribute__((weak));   /* (gpu_exec.c: R8P_HDR, in-run A/B) */
 extern int overlay_d3d11_active(void) __attribute__((weak));   /* (menu_overlay.c: the overlay draws something now) */
+extern void overlay_d3d11_draw(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, int w, int h)
+    __attribute__((weak));
 
 /* ---- settings (gfx.c, any thread) ---------------------------------------------------------------------------------- */
 static volatile LONG hcf_on = 1, hcf_paper, hcf_peak;
@@ -47,7 +51,7 @@ void gpu_hdr_config(int on, int paper_nits, int peak_nits) {
 }
 
 static struct {
-    int init, env_on, fmt, sim, scene, srgb, dbg, log, dump_n, dump_stride;
+    int init, env_on, fmt, sim, scene, srgb, dbg, log, dump_n, dump_stride, force, toggle;
     float sim_paper, sim_peak, env_paper, env_peak, knee, pw, satw, dump_at;
     const char* dump;
 } HE;
@@ -73,6 +77,8 @@ static void hdr_env(void) {
     e = getenv("PS2_HDR_EOTF"); HE.srgb = e && !_stricmp(e, "srgb");
     e = getenv("PS2_HDR_DBG"); HE.dbg = e && *e == '1';
     e = getenv("PS2_HDR_LOG"); HE.log = e && *e ? atoi(e) : 0;
+    e = getenv("PS2_HDR_FORCE"); HE.force = e && *e == '1';          /* (tests: the display taken as in HDR mode) */
+    e = getenv("PS2_HDR_TOGGLE"); HE.toggle = e && *e ? atoi(e) : 0;   /* (tests: HDR on / off every n presents) */
     HE.knee = hdr_envf("PS2_HDR_KNEE", 0.6f);
     HE.pw = hdr_envf("PS2_HDR_POW", 2.5f);
     HE.satw = hdr_envf("PS2_HDR_SATW", 0.5f);
@@ -249,7 +255,8 @@ static struct {
     ID3D11ShaderResourceView* next_mask;     /* (gpu_present_hdr_mask: for the next gpu_present_mft_picture) */
     int pass;                    /* 0: the SDR passes; 2: HDR, the vertical pass encodes; 3: HDR into the composite */
     int warned_mid;
-    long presents, dumped, dump_seen;
+    long presents, dumped, dump_seen, tog;
+    int tog_on;
     double dump_t0;
 } H;
 
@@ -359,7 +366,9 @@ static int hdr_update(void) {
     }
     int on = HE.env_on >= 0 ? HE.env_on : (int)hcf_on;
     int want;
-    if (P.sc) want = on && H.d.enabled && H.fail_version != v;
+    if (P.sc) want = on && (H.d.enabled || HE.force) && H.fail_version != v;
+    if (HE.toggle > 0 && ++H.tog % HE.toggle == 0) H.tog_on ^= 1;   /* (PS2_HDR_TOGGLE: the switch under stress) */
+    if (HE.toggle > 0) want = want && H.tog_on;
     else want = on && HE.sim && P.off && (!gpu_hdr_ab_on || gpu_hdr_ab_on());   /* (headless measurements) */
     /* brightness: the setting / environment, else Windows' SDR content brightness, else 200 nits; the peak: the setting /
      * environment, else the display's peak; never below the paper white */
@@ -489,12 +498,49 @@ static ID3D11Texture2D* hdr_stage(ID3D11Resource* src, D3D11_TEXTURE2D_DESC* td)
     ID3D11DeviceContext_CopySubresourceRegion(gpu_rt.ctx, (ID3D11Resource*)st, 0, 0, 0, 0, src, 0, NULL);
     return st;
 }
-static void hdr_dump(ID3D11RenderTargetView* out, double t) {
+static void fit_aspect(int cw, int ch, int aw, int ah, int* x, int* y, int* w, int* h);
+static void present_resample(ID3D11RenderTargetView* rtv, int x, int y, int lw, int lh, int scaler);
+static void hdr_dump(ID3D11RenderTargetView* out, int aw, int ah, int scaler) {
     if (!HE.dump || H.dumped >= HE.dump_n) return;
-    (void)t;
     if ((double)P.st.vblank < HE.dump_at || H.dump_seen++ % HE.dump_stride) return;   /* (from VBlank <at> on) */
     char path[600];
     int n = (int)H.dumped++;
+    /* the same picture presented as SDR would (the SDR passes into an RGBA8 target of the output's size): out_<n>.ppm */
+    ID3D11Texture2D* sdr = tex_create_fmt(P.bb_w, P.bb_h, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET, D3D11_USAGE_DEFAULT, 0);
+    ID3D11RenderTargetView* srtv = NULL;
+    if (sdr && SUCCEEDED(ID3D11Device_CreateRenderTargetView(gpu_rt.dev, (ID3D11Resource*)sdr, NULL, &srtv))) {
+        static const float black[4] = { 0, 0, 0, 1 };
+        ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, srtv, black);
+        if (P.have) {
+            int x, y, lw, lh;
+            fit_aspect(P.bb_w, P.bb_h, aw, ah, &x, &y, &lw, &lh);
+            present_resample(srtv, x, y, lw, lh, scaler);
+        }
+        if (overlay_d3d11_draw && (!overlay_d3d11_active || overlay_d3d11_active()))   /* (the Options menu / counter too) */
+            overlay_d3d11_draw(gpu_rt.dev, gpu_rt.ctx, srtv, P.bb_w, P.bb_h);
+        D3D11_TEXTURE2D_DESC sdd;
+        ID3D11Texture2D* st = hdr_stage((ID3D11Resource*)sdr, &sdd);
+        D3D11_MAPPED_SUBRESOURCE sm;
+        if (st && SUCCEEDED(ID3D11DeviceContext_Map(gpu_rt.ctx, (ID3D11Resource*)st, 0, D3D11_MAP_READ, 0, &sm))) {
+            snprintf(path, sizeof path, "%s/out_%04d.ppm", HE.dump, n);
+            FILE* f = fopen(path, "wb");
+            uint8_t* line = malloc((size_t)P.bb_w * 3);
+            if (f && line) {
+                fprintf(f, "P6\n%d %d\n255\n", P.bb_w, P.bb_h);
+                for (int y = 0; y < P.bb_h; y++) {
+                    const uint8_t* row = (const uint8_t*)sm.pData + (size_t)y * sm.RowPitch;
+                    for (int x = 0; x < P.bb_w; x++) { line[x * 3] = row[x * 4]; line[x * 3 + 1] = row[x * 4 + 1]; line[x * 3 + 2] = row[x * 4 + 2]; }
+                    fwrite(line, 3, (size_t)P.bb_w, f);
+                }
+            }
+            if (f) fclose(f);
+            free(line);
+            ID3D11DeviceContext_Unmap(gpu_rt.ctx, (ID3D11Resource*)st, 0);
+        }
+        GPU_RELEASE(st);
+    }
+    GPU_RELEASE(srtv);
+    GPU_RELEASE(sdr);
     /* the presented HDR picture -> nits (BT.709 primaries), PFM (bottom-up rows) */
     ID3D11Resource* r = NULL;
     ID3D11RenderTargetView_GetResource(out, &r);

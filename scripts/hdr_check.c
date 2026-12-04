@@ -84,17 +84,46 @@ static int check(const char* dir, int n) {
            n, vb, fmt, paper, peak, pwid, phei, hasmask ? ", HUD mask" : ", no mask (all at the paper white)", w, h, mx, p999);
     int fail = 0;
     if (mx > peak * 1.03 + 1.0) { printf("  FAIL: above the peak (%.1f > %.0f)\n", mx, peak); fail = 1; }
+    double tol = !strcmp(fmt, "scrgb") ? 0.004 : 0.025;   /* (relative: half floats / 10-bit PQ steps through BT.2020) */
+    {   /* the whole output against the same picture presented as SDR (out_<n>.ppm): every pixel = paper x its SDR light, or
+         * brighter (an expanded highlight; none without a HUD mask), never darker */
+        int ow = 0, oh = 0;
+        snprintf(p, sizeof p, "%s/out_%04d.ppm", dir, n);
+        unsigned char* od = read_pnm(p, 6, &ow, &oh);
+        if (od && ow == w && oh == h) {
+            long flat = 0, flat_bad = 0, brighter = 0, dark = 0, pw255 = 0;
+            double worst = 0, pwsum = 0;
+            for (long i = 0; i < tot; i++) {
+                const unsigned char* s = od + i * 3;
+                const float* c = hd + ((long)(h - 1 - i / w) * w + i % w) * 3;
+                float l[3];
+                for (int q = 0; q < 3; q++) l[q] = lin(s[q] / 255.0f);
+                double ye = paper * (0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]), ya = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                double emax = paper * fmax(l[0], fmax(l[1], l[2])), err = 0;
+                for (int q = 0; q < 3; q++) err = fmax(err, fabs(c[q] - paper * l[q]) / (emax + 0.1));
+                if (ya < ye * (1.0 - tol) - 0.05) dark++;
+                else if (ya > ye * (1.0 + 2 * tol) + 0.1) brighter++;
+                else { flat++; if (err > tol) flat_bad++; if (err > worst) worst = err; }
+                if (s[0] == 255 && s[1] == 255 && s[2] == 255 && ya <= ye * (1.0 + 2 * tol) + 0.1) { pw255++; pwsum += ya; }
+            }
+            printf("  output vs SDR: %ld pixels at paper x SDR (%ld off, worst %.2f%%; SDR white -> %.1f nits over %ld pixels), %ld brighter "
+                   "(%.2f%%), %ld darker\n", flat, flat_bad, worst * 100, pw255 ? pwsum / pw255 : 0.0, pw255, brighter, 100.0 * brighter / tot, dark);
+            if (dark || flat_bad > tot / 10000) { printf("  FAIL: the output departs from the SDR picture\n"); fail = 1; }
+            if (!hasmask && brighter) { printf("  FAIL: expanded pixels in a picture without a HUD mask\n"); fail = 1; }
+        }
+        free(od);
+    }
     if (!sd || sw != w || sh != h) {
-        printf("  (picture %dx%d is resampled to the output: per-pixel checks skipped)\n", sw, sh);
+        printf("  (picture %dx%d is resampled to the output: the picture-level checks skipped)\n", sw, sh);
         free(hd); free(sd); free(mk);
         return fail;
     }
     if (mk && (mw != w || mh != h)) { free(mk); mk = NULL; }
     /* per pixel: the expected nits from the SDR value (shaders/present.hlsl h_expand / h_encode) */
-    double tol = !strcmp(fmt, "scrgb") ? 0.004 : 0.012;   /* (relative: half floats / 10-bit PQ steps) */
     long nblack = 0, npaperw = 0, nhud = 0, nscene = 0, nexp = 0, bad_flat = 0, bad_exp = 0, darker = 0, hud_over = 0;
     double blackmax = 0, paperw_sum = 0, hudmax = 0, gainmax = 1, worst_flat = 0, worst_exp = 0;
     float gmax = scene ? peak / paper - 1.0f : 0.0f;
+    int verbose_n = 0;
     for (long i = 0; i < tot; i++) {
         const unsigned char* s = sd + i * 3;
         const float* c = hd + ((long)(h - 1 - i / w) * w + i % w) * 3;   /* (PFM rows are bottom-up) */
@@ -107,13 +136,15 @@ static int check(const char* dir, int n) {
         t = t < 0 ? 0 : t > 1 ? 1 : t;
         if (!hud) gain = 1.0f + gmax * powf(t, pw);
         if (gain <= 1.0001f) gain = 1.0f;
-        double err = 0;
+        /* error: the largest channel difference relative to the pixel's brightest expected channel (+ 0.1 nit: the darkest
+         * code steps; HDR10's 10-bit PQ and its BT.2020 round trip move small channels of saturated colours most) */
+        double err = 0, emax = 0;
+        for (int q = 0; q < 3; q++) if (paper * l[q] * gain > emax) emax = paper * l[q] * gain;
         for (int q = 0; q < 3; q++) {
-            double e = paper * l[q] * gain;
-            double d = fabs(c[q] - e) / (e + paper * 0.002);   /* (+ a floor: the darkest steps) */
+            double d = fabs(c[q] - paper * l[q] * gain) / (emax + 0.1);
             if (d > err) err = d;
-            if (!hud && c[q] < paper * l[q] * (1.0 - tol) - 0.05) darker++;
         }
+        if (!hud && 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] < paper * y * (1.0 - tol) - 0.05) darker++;
         if (!s[0] && !s[1] && !s[2]) { nblack++; for (int q = 0; q < 3; q++) if (c[q] > blackmax) blackmax = c[q]; }
         if (hud) {
             nhud++;
@@ -121,6 +152,11 @@ static int check(const char* dir, int n) {
             if (c[0] > paper * (1 + tol) + 0.05 || c[1] > paper * (1 + tol) + 0.05 || c[2] > paper * (1 + tol) + 0.05) hud_over++;
             if (s[0] == 255 && s[1] == 255 && s[2] == 255) { npaperw++; paperw_sum += 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
         } else nscene++;
+        if (getenv("HDR_CHECK_VERBOSE") && err > tol * (gain > 1.0f ? 2 : 1) && verbose_n < 25) {
+            verbose_n++;
+            printf("    px %ld,%ld sdr %d,%d,%d mask %d gain %.3f: nits %.2f %.2f %.2f expected %.2f %.2f %.2f\n", i % w, i / w, s[0], s[1], s[2],
+                   mk ? mk[i] : -1, gain, c[0], c[1], c[2], paper * l[0] * gain, paper * l[1] * gain, paper * l[2] * gain);
+        }
         if (gain > 1.0f) {
             nexp++;
             if (gain > gainmax) gainmax = gain;
