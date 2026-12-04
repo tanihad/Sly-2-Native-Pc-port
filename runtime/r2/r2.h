@@ -141,10 +141,15 @@ typedef struct {                 /* one pass (material packet) of a sub-batch */
     uint8_t bl;                  /* blend class R2G_BLEND_* (r2gpu.h; the exact path's FF classes), 0xFF: unsupported */
     uint8_t texm;                /* 1 nearest, 2 bilinear (TEX1 with LCM 1, K: MMAG or MMIN) */
     uint8_t nocolor;             /* the blend writes no colour (A == B, D == Cd): only the alpha byte */
-    uint32_t mflags;             /* the material's static GPU_R2D_* bits (gpu_front.h): CSEL ABE FGE TCC TEXM */
+    uint32_t mflags;             /* the material's static GPU_R2D_* bits (gpu_front.h): CSEL ABE FGE TCC TEXM; R2_MF_WATER */
     uint32_t alpha_enc;          /* ALPHA as the shader reads it: A | B << 2 | C << 4 | D << 6 | FIX << 8 */
 } r2_pass;
 void r2_pass_classify(r2_pass* P);
+/* (water) pass A's mflags bit: the sub-batch is a translucent layer - unlit, its pass A blends (Cs - Cd) As + Cd and always
+ * fails its alpha test (every vertex alpha below AREF, AFAIL FB_ONLY: drawn blended, no Z written). The game's water
+ * surfaces are such layers (notes/reimagined.md "Water reflections"); Look = Reimagined draws them again as the water mask
+ * (gpu_water.h). No shader of the game's own draws reads the bit. */
+#define R2_MF_WATER (1u << 24)
 
 typedef struct {                 /* a sub-batch: one triangle strip, drawn with each pass in turn */
     uint32_t vfirst, vcount;     /* vertices in the mesh's array */
@@ -198,6 +203,7 @@ typedef struct r2_mesh {
     /* (r2-m3) lit / skinned meshes: the entry carries a light block and a bone palette (r2_lit_block) */
     int lit;                     /* some sub-batch is lit or skinned */
     int any_lit, any_skin, any_wide;
+    int any_water;               /* (water) some sub-batch's pass A carries R2_MF_WATER */
     uint32_t nbones;             /* (unused) */
     uint32_t hq_hi;              /* the entry's extra data: the header's qwords R2_HQ_LO .. hq_hi - 1 (bones, UV offsets) */
     uint16_t lpos_off;           /* 0x0298's object position: [11].w and [12].x of the first buffer (point lights) */
