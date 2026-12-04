@@ -204,6 +204,9 @@ frame interval) - so preparing costs the frame exactly what a cold cache's first
 to the cache as usual (x4plus-v3, the same key, JPEG / PNG, BC7 / half-float paths unchanged), the source deleted; an
 excluded or unreadable one is deleted too. The cache files are written via `<name>.<pid>.tmp` + rename (two processes).
 
+**Look switches.** The builds need the Reimagined textures on in the player's game; a switch to Faithful / Retro pauses
+them (the sources wait), the census goes on (it has its own settings - no process restarted on every switch).
+
 **Resume, stop, done.** `<cache>\prepare\state.txt` = on / off / done. "on" continues at the next start of the game
 (20 s after it, so the boot is not slowed); the census skips the levels already done (a level is looked at again if the
 game was quit or stopped during it - nothing else is lost: every image and source is already a file). If the census
