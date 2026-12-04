@@ -85,47 +85,63 @@ static int check(const char* dir, int n) {
     int fail = 0;
     if (mx > peak * 1.03 + 1.0) { printf("  FAIL: above the peak (%.1f > %.0f)\n", mx, peak); fail = 1; }
     double tol = !strcmp(fmt, "scrgb") ? 0.004 : 0.025;   /* (relative: half floats / 10-bit PQ steps through BT.2020) */
-    {   /* the whole output against the same picture presented as SDR (out_<n>.ppm): every pixel = paper x its SDR light, or
-         * brighter (an expanded highlight; none without a HUD mask), never darker */
-        int ow = 0, oh = 0;
-        snprintf(p, sizeof p, "%s/out_%04d.ppm", dir, n);
-        unsigned char* od = read_pnm(p, 6, &ow, &oh);
-        if (od && ow == w && oh == h) {
-            long flat = 0, flat_bad = 0, brighter = 0, dark = 0, pw255 = 0;
-            double worst = 0, pwsum = 0;
-            for (long i = 0; i < tot; i++) {
-                const unsigned char* s = od + i * 3;
-                const float* c = hd + ((long)(h - 1 - i / w) * w + i % w) * 3;
-                float l[3];
-                for (int q = 0; q < 3; q++) l[q] = lin(s[q] / 255.0f);
-                double ye = paper * (0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]), ya = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-                double emax = paper * fmax(l[0], fmax(l[1], l[2])), err = 0;
-                for (int q = 0; q < 3; q++) err = fmax(err, fabs(c[q] - paper * l[q]) / (emax + 0.1));
-                if (ya < ye * (1.0 - tol) - 0.05) dark++;
-                else if (ya > ye * (1.0 + 2 * tol) + 0.1) brighter++;
-                else { flat++; if (err > tol) flat_bad++; if (err > worst) worst = err; }
-                if (s[0] == 255 && s[1] == 255 && s[2] == 255 && ya <= ye * (1.0 + 2 * tol) + 0.1) { pw255++; pwsum += ya; }
+    int ow = 0, oh = 0;
+    snprintf(p, sizeof p, "%s/out_%04d.ppm", dir, n);
+    unsigned char* od = read_pnm(p, 6, &ow, &oh);
+    if (od && (ow != w || oh != h)) { free(od); od = NULL; }
+    if (od) {   /* the whole output against the same present in SDR (out_<n>.ppm, 8-bit, the overlay included): every pixel
+                 * the SDR value (per channel within 2 SDR codes - the 8-bit reference's rounding, HDR10's 10-bit PQ steps - or
+                 * 0.15 nits - the BT.2020 round trip of tiny channels of saturated colours), or brighter (an expanded
+                 * highlight; none without a HUD mask), never darker (luminance) */
+        long flat = 0, brighter = 0, dark = 0, off = 0, pw255 = 0;
+        double worst = 0, pwsum = 0;
+        for (long i = 0; i < tot; i++) {
+            const unsigned char* s = od + i * 3;
+            const float* c = hd + ((long)(h - 1 - i / w) * w + i % w) * 3;
+            double d[3], dworst = 0, ye = 0, ya = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            static const double kl[3] = { 0.2126, 0.7152, 0.0722 };
+            for (int q = 0; q < 3; q++) {   /* the HDR value as an SDR code value */
+                double v = c[q] / paper, e = paper * lin(s[q] / 255.0f);
+                double g = v <= 0 ? 0 : srgb ? (v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055) : pow(v, 1 / 2.2);
+                d[q] = g * 255.0 - s[q];
+                ye += kl[q] * e;
+                if (fabs(d[q]) > 2.0 && fabs(c[q] - e) > 0.15 && fabs(d[q]) > dworst) dworst = fabs(d[q]);
             }
-            printf("  output vs SDR: %ld pixels at paper x SDR (%ld off, worst %.2f%%; SDR white -> %.1f nits over %ld pixels), %ld brighter "
-                   "(%.2f%%), %ld darker\n", flat, flat_bad, worst * 100, pw255 ? pwsum / pw255 : 0.0, pw255, brighter, 100.0 * brighter / tot, dark);
-            if (dark || flat_bad > tot / 10000) { printf("  FAIL: the output departs from the SDR picture\n"); fail = 1; }
-            if (!hasmask && brighter) { printf("  FAIL: expanded pixels in a picture without a HUD mask\n"); fail = 1; }
+            if (ya < ye * 0.98 - 0.1) {
+                if (getenv("HDR_CHECK_VERBOSE") && dark < 12)
+                    printf("    darker px %ld,%ld sdr %d,%d,%d: hdr codes %.1f %.1f %.1f\n", i % w, i / w, s[0], s[1], s[2], s[0] + d[0], s[1] + d[1], s[2] + d[2]);
+                dark++;
+            } else if (ya > ye * 1.02 + 0.1) brighter++;
+            else {
+                flat++;
+                if (dworst > 0) off++;
+                double wc = fmax(fabs(d[0]), fmax(fabs(d[1]), fabs(d[2])));
+                if (wc > worst && dworst > 0) worst = wc;
+                if (dworst > 0 && getenv("HDR_CHECK_VERBOSE") && off < 12)
+                    printf("    off px %ld,%ld sdr %d,%d,%d: hdr codes %.1f %.1f %.1f\n", i % w, i / w, s[0], s[1], s[2], s[0] + d[0], s[1] + d[1], s[2] + d[2]);
+            }
+            if (s[0] == 255 && s[1] == 255 && s[2] == 255 && ya <= ye * 1.02 + 0.1) { pw255++; pwsum += ya; }
         }
-        free(od);
+        printf("  output vs the SDR present: %ld pixels equal, %ld of them off (worst %.1f codes); SDR white -> %.1f nits over %ld pixels; %ld "
+               "brighter (%.2f%%), %ld darker\n", flat, off, worst, pw255 ? pwsum / pw255 : 0.0, pw255, brighter, 100.0 * brighter / tot, dark);
+        if (dark || off > tot / 10000) { printf("  FAIL: the output departs from the SDR present\n"); fail = 1; }
+        if (!hasmask && brighter) { printf("  FAIL: expanded pixels in a picture without a HUD mask\n"); fail = 1; }
     }
     if (!sd || sw != w || sh != h) {
         printf("  (picture %dx%d is resampled to the output: the picture-level checks skipped)\n", sw, sh);
-        free(hd); free(sd); free(mk);
+        free(hd); free(sd); free(mk); free(od);
         return fail;
     }
     if (mk && (mw != w || mh != h)) { free(mk); mk = NULL; }
-    /* per pixel: the expected nits from the SDR value (shaders/present.hlsl h_expand / h_encode) */
-    long nblack = 0, npaperw = 0, nhud = 0, nscene = 0, nexp = 0, bad_flat = 0, bad_exp = 0, darker = 0, hud_over = 0;
+    /* per pixel: the expected nits from the SDR value (shaders/present.hlsl h_expand / h_encode); pixels the SDR present
+     * shows differently from the picture (the Options menu / frame counter over it, a movie) are left out */
+    long nblack = 0, npaperw = 0, nhud = 0, nscene = 0, nexp = 0, bad_flat = 0, bad_exp = 0, darker = 0, hud_over = 0, nover = 0;
     double blackmax = 0, paperw_sum = 0, hudmax = 0, gainmax = 1, worst_flat = 0, worst_exp = 0;
     float gmax = scene ? peak / paper - 1.0f : 0.0f;
     int verbose_n = 0;
     for (long i = 0; i < tot; i++) {
         const unsigned char* s = sd + i * 3;
+        if (od && (od[i * 3] != s[0] || od[i * 3 + 1] != s[1] || od[i * 3 + 2] != s[2])) { nover++; continue; }
         const float* c = hd + ((long)(h - 1 - i / w) * w + i % w) * 3;   /* (PFM rows are bottom-up) */
         int hud = !mk || mk[i] > 127;
         float l[3], m, y, t, gain = 1.0f;
@@ -168,7 +184,8 @@ static int check(const char* dir, int n) {
         }
     }
     printf("  black: %ld pixels, max %.3f nits | paper white: %ld HUD pixels at SDR white, mean %.1f nits | HUD: %ld pixels, max %.1f nits, "
-           "%ld above the paper white\n", nblack, blackmax, npaperw, npaperw ? paperw_sum / npaperw : 0.0, nhud, hudmax, hud_over);
+           "%ld above the paper white | %ld pixels under the overlay / a movie left out\n", nblack, blackmax, npaperw,
+           npaperw ? paperw_sum / npaperw : 0.0, nhud, hudmax, hud_over, nover);
     printf("  3D: %ld pixels, %ld expanded (%.2f%%), largest gain %.2f | unexpanded pixels off paper x SDR: %ld (worst %.2f%%) | expanded off the "
            "model: %ld (worst %.2f%%) | darker than SDR: %ld\n", nscene, nexp, 100.0 * nexp / tot, gainmax, bad_flat, worst_flat * 100, bad_exp,
            worst_exp * 100, darker);
@@ -176,7 +193,7 @@ static int check(const char* dir, int n) {
     if (hud_over) { printf("  FAIL: HUD pixels above the paper white\n"); fail = 1; }
     if (bad_flat > tot / 10000 || bad_exp > tot / 10000) { printf("  FAIL: pixels off the model\n"); fail = 1; }
     if (darker) { printf("  FAIL: 3D pixels darker than SDR\n"); fail = 1; }
-    free(hd); free(sd); free(mk);
+    free(hd); free(sd); free(mk); free(od);
     return fail;
 }
 
