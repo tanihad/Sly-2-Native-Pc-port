@@ -57,7 +57,12 @@ float4 ps_reim_wssr(float4 pos : SV_Position) : SV_Target {
     Rd.z = max(Rd.z, 0.02);
     Rd = normalize(Rd);
     float4 c0 = w_proj(P), c1 = w_proj(P + Rd * w_par.w);
-    if (c1.w < 20.0) c1 = lerp(c0, c1, (c0.w - 20.0) / max(c0.w - c1.w, 1e-3));   // (stays in front of the camera)
+    float len = w_par.w;                                 // (the ray's length in world units)
+    if (c1.w < 20.0) {                                   // (stays in front of the camera)
+        float s = (c0.w - 20.0) / max(c0.w - c1.w, 1e-3);
+        c1 = lerp(c0, c1, s);
+        len *= s;
+    }
     const uint NS = 24u;
     float t0 = 0.0, th = -1.0, w0 = c0.w;
     float2 lastp = p;
@@ -72,7 +77,9 @@ float4 ps_reim_wssr(float4 pos : SV_Position) : SV_Target {
         lastp = pp;
         sky = sd >= l_z.z * 0.5;
         float dz = c.w - sd;                             // > 0: the ray is behind what the picture shows there
-        if (dz > 0.0 && dz < max(max(60.0, sd * 0.05), abs(c.w - w0) * 1.5)) { th = t; break; }
+        // (a hit within 80 units of the surface is the water's own surface effects - splashes, foam, ripples drawn on it -
+        // not a reflection: their fast animation would blink twice as bright)
+        if (dz > 0.0 && dz < max(max(60.0, sd * 0.05), abs(c.w - w0) * 1.5) && t * len > 80.0) { th = t; break; }
         t0 = t;
         w0 = c.w;
     }
