@@ -159,6 +159,65 @@ To go further (not downloaded; the owner decides):
 6. Menu: Look = Reimagined turns it on; Faithful = Enhanced; Retro = Original. A model choice (e.g. "Clean" = 6B,
    "Detailed" = x4plus) if the owner wants one after seeing x4plus.
 
+## Prepare all levels (branch next/prepall, 2026-12-04)
+
+Owner's pick (5) of 2026-12-03: one entry in the Options menu that builds every level's Reimagined textures in one go,
+so nothing is built while playing (the prototype scripts/ai_prepare_all.ps1 did it headless, ~63 min for 41 levels).
+
+**What the player sees.** Options > Graphics, only with Look = Reimagined, a row **Prepare all levels** before
+"Advanced graphics". Its value is the status: "Not started" / "12 of 41 ready" / "Preparing: 12 of 41" / "Finishing"
+(every level looked at, textures still being built) / "All 41 levels ready" (greyed). The description gives the time and
+the disk space still needed ("About 45 min and 172 MB of disk space ...") or, while it runs, the levels done and the
+textures still to build. Selecting it asks "Prepare all levels? About N min and M MB of disk space. It runs while you
+play, and continues next time if you quit. You can stop it here at any time." (Start / Cancel); while it runs, "Stop
+preparing the levels? What is done so far is kept: start again here to finish." (Stop / Keep going). When everything is
+built a notice "All levels prepared" shows for 5 s at the bottom of the picture (the screenshot toast's place). Greyed
+with a reason: "Apply the Reimagined look first" (staged, not applied), "Needs Enhanced textures (Advanced graphics)",
+"GPU renderer only", "Not enough free disk space". No "PS2" in any text (unit test).
+
+**How it learns each level's textures: the game itself, a second time.** A level's textures (and each use's addressing
+and alpha test, which are part of the cache key) are only known once the engine draws it; there is no parser of the
+compressed level data (see "Ready before first sight" in notes/reimagined.md). So the game starts a **census**: a second
+copy of its own exe (runtime/prepare.c) - headless, no window, no sound, below-normal priority with Windows' efficiency
+mode (EcoQoS), never the player's controllers or keyboard (window.c), its own folder `<cache>\prepare\run` for its
+settings, memory card and log (PS2_USER_DIR), the player's cache folder (PS2_AI_CACHE_DIR) and disc image (PS2_ISO),
+ended with the game (a job object; it also watches the game's process). It reaches the title, then loads every level in
+turn with the game's own level-transition call (warp.c `warp_request_world`, the M11 level travel: **no save needed** -
+loading from the title works with an empty memory card), presses X once a second for 15 s (the safehouse's "Press X to
+play", intros), then walks and turns the camera (the prototype's pad cycle) for the rest of 50 s, and writes:
+- the level's texture list (`<cache>\levels\w<N>.bin`, the tex-prebuild format; written lists now keep the records of
+  the file they replace, so the census and the player's game can both write one level's list),
+- the **source texels** of every texture shown that has no cache file and that the net would not exclude
+  (`<cache>\prepare\src\<key>.src`: "SLYAIS01", lw, lh, addressing, alpha ref, then the GS words - read back exactly as
+  for the net), via gpu_tex_ai.h's export mode (PS2_AI_EXPORT=1: no net, no cached images loaded, no last.bin),
+- a line in `<cache>\prepare\progress.txt` ("start <w>", "done <w> <listed> <sources> <seconds>").
+Its picture is as cheap as it gets (640 x 360, internal scale 1x kept - PS2_GS_SCALE=1, PS2_GS_SW_FALLBACK=0 so a busy
+GPU never sends it to the software renderer -, Look Faithful with original lighting, Enhanced images at the source's
+size: PS2_TEX_UP=0, no surface maps, 30 fps): only the content hashes count, and those are the same under every look
+(Faithful census vs Reimagined run of the ep1 hub: 547 common keys of ~556, metadata identical; the rest is what was on
+screen).
+
+**Who builds: the player's game.** It lists `prepare\src` every 5 s and feeds the sources to its own net one or two at a
+time (gpu_tex_ai.h `rx_feed`): their tiles wait in a queue of their own that runs only when the game's own queue is empty,
+within the same per-frame GPU budget as any texture built while playing (ra_budget_ms: at most a quarter of 80 % of the
+frame interval) - so preparing costs the frame exactly what a cold cache's first visit already did. The image is written
+to the cache as usual (x4plus-v3, the same key, JPEG / PNG, BC7 / half-float paths unchanged), the source deleted; an
+excluded or unreadable one is deleted too. The cache files are written via `<name>.<pid>.tmp` + rename (two processes).
+
+**Resume, stop, done.** `<cache>\prepare\state.txt` = on / off / done. "on" continues at the next start of the game
+(20 s after it, so the boot is not slowed); the census skips the levels already done (a level is looked at again if the
+game was quit or stopped during it - nothing else is lost: every image and source is already a file). If the census
+process itself ends unfinished (a crash), the game writes "crash <w>", starts it again (at most 5 times; a level that
+stopped it twice is skipped); after 5 it turns itself off (Start tries again). Stop ends the census at once (its files are
+all written atomically) and stops the builds; the sources stay for a later Start. Less than 512 MB of free disk space:
+stopped. Done = every level looked at and no source left for 12 s: state "done", the notice, the census' scratch folder
+(memory card, settings) removed.
+
+**Switches** (tests): PS2_PREPARE_START=1 (as the menu's Start), PS2_PREPARE_WORLDS=2,3,12 (only these levels),
+PS2_PREPARE_SWEEP=<s> (per level, default 50), PS2_PREPARE_DELAY=<s> (20); `ai-prep:` lines every 1800 frames in both
+logs; the census' log is `<cache>\prepare\run\sly2.log`. Gate: scripts/prepare_gate.ps1 (-Mode off / on / both: the
+owner's settings, ep2 hub walk, frame times; -Mode on also checks the census and the builds).
+
 ## How to reproduce
 
 ```

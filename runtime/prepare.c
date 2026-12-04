@@ -254,12 +254,18 @@ static void child_init(void) {
     DWORD ppid = (DWORD)strtoul(getenv("PS2_PREPARE"), NULL, 10);
     HANDLE ph = ppid ? OpenProcess(SYNCHRONIZE, FALSE, ppid) : NULL;
     if (ph) CloseHandle(CreateThread(NULL, 0, child_watch, ph, 0, NULL));
-    /* below the player's game: a background process (Windows' EcoQoS: efficient cores, lower clocks where it can) */
-    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-    typedef BOOL(WINAPI * spi_fn)(HANDLE, int, LPVOID, DWORD);
-    spi_fn spi = (spi_fn)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
-    struct { ULONG version, mask, state; } t = { 1, 1, 1 };   /* PROCESS_POWER_THROTTLING_EXECUTION_SPEED on */
-    if (spi) spi(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &t, sizeof t);
+    /* below the player's game: a background process (Windows' EcoQoS: efficient cores, lower clocks where it can). It
+     * makes progress when the processor has room; the game always comes first. (PS2_PREPARE_ECO=0, tests on a busy PC:
+     * normal priority, no EcoQoS) */
+    const char* eco = getenv("PS2_PREPARE_ECO");
+    if (eco && *eco == '0') SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+    else {
+        SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+        typedef BOOL(WINAPI * spi_fn)(HANDLE, int, LPVOID, DWORD);
+        spi_fn spi = (spi_fn)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+        struct { ULONG version, mask, state; } t = { 1, 1, 1 };   /* PROCESS_POWER_THROTTLING_EXECUTION_SPEED on */
+        if (spi) spi(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &t, sizeof t);
+    }
     fprintf(stderr, "[prepare] census for the game (pid %lu): %d levels, %.0f s each; cache %ls\n", (unsigned long)ppid, nworlds, s, cdir);
 }
 

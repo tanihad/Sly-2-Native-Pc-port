@@ -1015,6 +1015,7 @@ static void ra_level_path(uint32_t world, wchar_t* out, size_t cap, int tmp) {
     else _snwprintf(out, cap, L"%ls\\levels\\w%u.bin", RA.dir, world);
     out[cap - 1] = 0;
 }
+static ra_rec* ra_level_read(uint32_t world, uint32_t* n);
 /* (worker, RJ_MANI) a level's list: "SLYAIL01", count, records (ra_rec); .tmp + rename */
 static void ra_level_write(uint32_t world, const ra_rec* r, uint32_t n) {
     wchar_t dir[640], path[700], tmp[700];
@@ -1030,9 +1031,38 @@ static void ra_level_write(uint32_t world, const ra_rec* r, uint32_t n) {
     }
     ra_level_path(world, path, 700, 0);
     ra_level_path(world, tmp, 700, 1);
+    /* (prepall) the file's records this list lacks are kept: the census process and the player's game may both write a
+     * level's list (each read it at the level's start; whatever the other added since stays) */
+    ra_rec* all = NULL;
+    {
+        uint32_t n0 = 0;
+        ra_rec* r0 = ra_level_read(world, &n0);
+        if (r0 && n0 && (all = malloc(((size_t)n + n0) * sizeof *all)) != NULL) {
+            uint32_t cap = 1;
+            while (cap < 2 * (n + n0)) cap <<= 1;
+            uint64_t* set = calloc(cap, sizeof *set);
+            uint32_t m = 0;
+            for (int pass = 0; pass < 2 && set; pass++) {
+                const ra_rec* src = pass ? r0 : r;
+                uint32_t cnt = pass ? n0 : n;
+                for (uint32_t i = 0; i < cnt && m < RA_RECN; i++) {
+                    uint64_t k = src[i].key ? src[i].key : 1;
+                    uint32_t h = (uint32_t)((k * 0x9E3779B97F4A7C15ull) >> 40) & (cap - 1);
+                    while (set[h] && set[h] != k) h = (h + 1) & (cap - 1);
+                    if (set[h]) continue;
+                    set[h] = k;
+                    all[m++] = src[i];
+                }
+            }
+            if (set) { r = all; n = m; } else { free(all); all = NULL; }
+            free(set);
+        }
+        free(r0);
+    }
     FILE* f = _wfopen(tmp, L"wb");
-    if (!f) return;
+    if (!f) { free(all); return; }
     int ok = fwrite("SLYAIL01", 1, 8, f) == 8 && fwrite(&n, 4, 1, f) == 1 && fwrite(r, sizeof *r, n, f) == n;
+    free(all);
     ok = fclose(f) == 0 && ok;
     if (ok) ok = MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
     if (!ok) DeleteFileW(tmp);
