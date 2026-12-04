@@ -2,6 +2,14 @@
 
 ## Resume here (read first in a new session)
 
+**2026-12-03: owner's decisions on 0.1.1307 and the queue.** Faithful stays as is (no PS2_LIGHT_SOFT_STABLE). Static-world
+shadows (walls/roofs/trees) become part of Reimagined by default, not a menu option; characters darken in world shadows
+but only mildly (visibility: much of the game is dark). Job: next/charshadow (worktree sly2-worktrees\charshadow, from
+0a679ce). Then, in this order (owner: "do everything ... in the same order"), one job at a time, merge + test build after
+each: (1) sharp HUD and menus (high-res instead of stretched low-res), (2) water reflections, (3) HDR output, (4) smoother /
+more detailed characters (needs a new AI model: ASK the owner before downloading, name it + size + source), (5) "Prepare
+all levels" menu entry (around scripts/ai_prepare_all.ps1). Release 1.2 still waits for the owner's OK on a test build.
+
 **2026-11-12: next/shadows2 merged (feecf9c); test build 0.1.1307 in dist\Sly2 = the 1.2 candidate (owner to playtest;
 NOT released).** Branch gates (code identical after merge): reim_shadow_gate PASS on 3-run medians (ground flicker 0.68x
 old, main before was 1.79x on the masked metric; stacked 2.30 -> 0.33 %; char 0.74x), gpu_diff_all 28/28, m9_exact
