@@ -31,16 +31,20 @@ different AI model clearly better for character textures (no downloads).
   geometry - part A).
 
 ## In progress
-- First pictures (ep1 hub safehouse: Bentley, Sly, Murray at 4000). Checking that tessellation happens (DBG=2) and the
-  A/B difference on adjacent frames (Phase 1).
+- Gates. Done: run_tests 16/16; unit suites 27/28 (shot fails under load: rerun quiet); gpu_diff_all 28/28; m9_exact S1+S3
+  -Game all identical; compiled shaders: all 344 existing byte-identical, 5 new; r2_sweep Faithful 8/9 (ep1 tfo NO DATA
+  under load: rerunning), then Reimagined ep1 / m2_boardroom tfo, mf.
+- Visual: ep1 hub (fixed dt, pad "+2000:cross:6,+700:dump:4", separate off / on runs): Sly's tail / limbs round, outline
+  follows the curve. DBG=3: Sly fully covered (head too, class 11). Safehouse crew (Bentley, Murray) mostly drawn EXACT by
+  the capture (why 4 header / 6 guard band / 8 lit): not tessellated, their outlines not curved (consistent).
+- Cost (GPU lock, in-run A/B 16384, PS2_GPU_PROF): first run under heavy contention: ep1 hub r2 +0.10 ms, m2_boardroom
+  r2 +0.46 ms (other untouched categories moved +-0.8 ms: noise). Factors made cheaper (High: 0.5 px, max 6) and mixed
+  plan chunks kept flat; second cost run (PS2_GPU_PROF=2: per-phase PS invocations too) pending the lock.
 
 ## Next
-1. Verify visually: factors, winding (cull), cracks, outlines on the curves; tune alpha / tolerance.
-2. Cost (GPU lock): PS2_GPU_AB=<n> PS2_GPU_AB_R8=16384 on the owner's settings, several characters.
-3. Part B: game runs with PS2_TEX_DUMP=3 (x4plus, then PS2_AI_WEIGHTS=build\ai\x4anime6b.bin) in character scenes;
-   offline variants (ai_textures.py upscale, AI_MODEL / AI_DITHER / AI_CHAIN); scripts/char_tex_eval.py numbers + sheets.
-4. Gates, notes "Smoother characters", final report.
-
+1. Cost run 2 (scratchpad cost.ps1 = lock + ep1_hub + m2_boardroom A/B), then reim_stability_gate warm + -Cold,
+   reim_shadow_gate -Runs 3, gfx_stress_gate -Cold (each under the lock), unit shot rerun.
+2. Notes numbers, final report. Delete build\light, partb etc. at the end (keep build\rel\sly2.exe).
 ## Findings / traps
 - R2 vertices are final GS screen positions from VU-exact arithmetic (w = 1, noperspective); the outline lines are
   produced on the EE (r2_outline.c, the outline program in C) from separate winged-edge lists {a, v0, v1, b} and drawn
