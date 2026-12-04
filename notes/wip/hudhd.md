@@ -17,7 +17,7 @@ low-res native pixels stretched; every look (Retro: see notes/settings.md), env 
   through tex_hd (Catmull-Rom 4x4 clamped to the 2x2 range); mft.hlsl mft_tri_frag + ps_mft_q the same.
 
 ## In progress
-- A/B game pictures (hud_new/off, pause_new/off) to judge v1.
+- v2 done (present fallback fix 145df2b, 2D AA slots 926777c). Gates so far: run_tests 16/16, unit suites all exit 0 but shot (re-run), gpu_diff_all 28/28, m9_exact S1+S3 -Game identical. Waiting for the GPU lock: cost A/B, r2_sweep F+R, reim_stability warm+cold, gfx_stress -Cold.
 
 ## Next
 1. Judge v1; the gameplay HUD is vector - its look at 1440p is about edges (aliasing), see Findings.
