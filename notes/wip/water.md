@@ -49,6 +49,10 @@ switch; temporally stable; <= +0.4 ms GPU in a water scene on the owner's settin
   25 % of the range, reflected highlights above 0.6 compressed) -> blobs 10 / 6 / 0 in three runs.
 - r2_sweep Reimagined 9/9 on fb6d015 (ep1 / ep3 / m2 x tfo, tfb, mf).
 
+- reim_stability_gate warm PASS (orbit 1.014x, trees 1.001x). Cost runs under heavy GPU sharing (other jobs' games):
+  ep2 hub (no visible water; hidden shared water props still drawn) B reim-water 0.063 ms; m2 cost run never reached the
+  pool (165 fps + slow machine: START at VBlank 5787, +9000 not reached) - redo with +4000 / FROM 0.
+
 ## In progress
 - Waiting for the GPU lock: cost (build\water\tools\wcost.ps1, m2 pool + ep2 hub), reim_stability_gate warm + -Cold,
   gfx_stress_gate -Cold, reim_shadow_gate -Runs 3. Running unattended: build\water\tools\timed.ps1 (waits for the lock, runs all six, frees it; log build\water\timed.log).
