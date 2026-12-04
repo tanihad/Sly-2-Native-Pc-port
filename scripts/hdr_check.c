@@ -100,12 +100,18 @@ static int check(const char* dir, int n) {
             const float* c = hd + ((long)(h - 1 - i / w) * w + i % w) * 3;
             double d[3], dworst = 0, ye = 0, ya = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
             static const double kl[3] = { 0.2126, 0.7152, 0.0722 };
+            /* (a small channel of a saturated colour is off by a share of the pixel's BRIGHTEST channel after the BT.709 ->
+             * BT.2020 -> BT.709 round trip: tolerated within tol of that channel, as the picture-level check below does -
+             * the ep3 hub's teal: red 0.24 vs 0.43 nits next to 52-nit blue) */
+            int smax = s[0] > s[1] ? s[0] : s[1];
+            double emax = paper * lin((smax > s[2] ? smax : s[2]) / 255.0f);
             for (int q = 0; q < 3; q++) {   /* the HDR value as an SDR code value */
                 double v = c[q] / paper, e = paper * lin(s[q] / 255.0f);
                 double g = v <= 0 ? 0 : srgb ? (v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055) : pow(v, 1 / 2.2);
                 d[q] = g * 255.0 - s[q];
                 ye += kl[q] * e;
-                if (fabs(d[q]) > 2.0 && fabs(c[q] - e) > 0.15 && fabs(d[q]) > dworst) dworst = fabs(d[q]);
+                if (fabs(d[q]) > 2.0 && fabs(c[q] - e) > 0.15 && fabs(c[q] - e) > tol * (emax + 0.1) && fabs(d[q]) > dworst)
+                    dworst = fabs(d[q]);
             }
             if (ya < ye * 0.98 - 0.1) {
                 if (getenv("HDR_CHECK_VERBOSE") && dark < 12)
