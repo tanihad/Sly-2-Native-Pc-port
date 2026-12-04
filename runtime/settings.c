@@ -21,6 +21,7 @@ ps2_settings_t ps2_settings = {
     .frame_rate = 60, .render_scale = 100, .renderer_modern = 1, .msaa = SETTINGS_MSAA_4X,   /* (r2-m8: Balanced) */
     .lighting_enhanced = 1,              /* (light: Balanced) */
     .textures_enhanced = 1,              /* (tex: Balanced) */
+    .hdr = 1,                            /* (hdr: only while Windows' HDR is on for the game's display) */
 };
 const char* const settings_scaler_names[SETTINGS_SCALER_N] = { "auto", "point", "box", "lanczos", "catmull-rom", "bilinear" };
 const char* const settings_preset_names[SETTINGS_PRESET_N] = { "original", "low", "medium", "high", "ultra", "custom" };
@@ -65,6 +66,11 @@ static const settings_opt opts[] = {
     /* (pc-fps) frame_rate.c: the game loop's rate; live */
     INT_("display", "frame_rate", frame_rate, SET_LIVE, SET_APPLY_FRAME_RATE, 30, 1000, 60, "unlimited=-1|display=-2|uncapped=-1",
          "PS2_FRAME_RATE"),
+    /* (hdr) HDR output (runtime/gpu/gpu_hdr.h): on while Windows' HDR is on for the game's display; the brightness of white
+     * and of the brightest highlights in nits (auto: Windows' SDR content brightness / the display's peak) */
+    { "display", "hdr", SET_BOOL, SET_LIVE | SET_GPU, SET_APPLY_GFX, OFF(hdr), 0, 1, 1, NULL, NULL, "PS2_HDR" },
+    INT_("display", "hdr_paper_white", hdr_paper, SET_LIVE | SET_GPU, SET_APPLY_GFX, 80, 500, 0, "auto=0", "PS2_HDR_PAPER"),
+    INT_("display", "hdr_peak", hdr_peak, SET_LIVE | SET_GPU, SET_APPLY_GFX, 300, 10000, 0, "auto=0", "PS2_HDR_PEAK"),
     /* (menu) old names: performance / balanced / quality (read, rewritten by settings_migrate_text); original / ps2 is the
      * Retro look now (settings_parse) */
     ENUM_("graphics", "preset", preset, SET_LIVE, SET_APPLY_GFX, settings_preset_names, SETTINGS_PRESET_N,
@@ -699,7 +705,7 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
     const ps2_settings_t* s = &own;
     char disc[sizeof s->disc + 2];
     char win[256] = "";
-    char t[29][24];
+    char t[31][24];
 #define T(n, sec, key) text_of(s, sec, key, t[n], sizeof t[0])
     if (s->win_w > 0)
         snprintf(win, sizeof win, "x = %d\ny = %d\nwidth = %d\nheight = %d\nmaximized = %s\n", s->win_x, s->win_y,
@@ -729,6 +735,13 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
         "; Frame rate: 60 (default: the PS2's 59.94 frames per second), 120, 144, 165, 200 (or any rate from 30 to 1000),\n"
         "; display (the display's refresh rate) or unlimited. The game runs at that rate; movies stay at the PS2's.\n"
         "frame_rate = %s\n"
+        "; HDR output: on (default: used while Windows' \"Use HDR\" is on for the game's display; nothing changes otherwise) or\n"
+        "; off. hdr_paper_white: the brightness of white - the game's normal picture, the HUD, menus and movies - in nits\n"
+        "; (80..500) or auto (Windows' SDR content brightness). hdr_peak: the brightest highlights (lamps, the moon, glows) in\n"
+        "; nits (300..10000) or auto (what the display reports).\n"
+        "hdr = %s\n"
+        "hdr_paper_white = %s\n"
+        "hdr_peak = %s\n"
         "\n"
         "[graphics]\n"
         "; Quality preset: low (render scale 75%%, no MSAA, original lighting and textures), medium (default: 100%%, MSAA 4x,\n"
@@ -814,6 +827,7 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
         "version = %d\n",
         T(19, "display", "mode"), T(20, "display", "resolution"),
         s->aspect_w, s->aspect_h, T(0, "display", "hud"), T(1, "display", "monitor"), T(16, "display", "fullscreen_refresh"), T(18, "display", "frame_rate"),
+        T(28, "display", "hdr"), T(29, "display", "hdr_paper_white"), T(30, "display", "hdr_peak"),
         SETTINGS_PRESET_ULTRA_PCT, settings_preset_names[settings_detect_preset(s)], n_look[s_in->look >= 0 && s_in->look < SETTINGS_LOOK_N ? s_in->look : 0], T(2, "graphics", "renderer"), T(3, "graphics", "pacing"), T(17, "graphics", "vsync"),
         T(24, "graphics", "renderer_mode"), T(4, "graphics", "render_scale"), T(25, "graphics", "msaa"), T(26, "graphics", "lighting"), T(27, "graphics", "textures"), T(6, "graphics", "outlines"), T(7, "graphics", "filters"),
         T(8, "graphics", "motion_blur"), T(9, "graphics", "flicker_filter"), T(10, "graphics", "interlacing"),

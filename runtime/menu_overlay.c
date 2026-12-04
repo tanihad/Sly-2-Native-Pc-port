@@ -65,6 +65,8 @@ static double now_s(void) {
 static ui_list glist;                            /* the GPU path's list (lock held) */
 
 static double fps_shown(void) { return ps2_settings.show_fps ? (double)fps_x100 / 100.0 : -1.0; }
+/* (hdr) the overlay draws something now (or takes a screenshot): an HDR present draws it into a composite only then */
+int overlay_d3d11_active(void) { return menu_is_open() || fps_shown() >= 0 || toast_active() || shot_pending || pend.st; }
 
 /* ---- Direct3D 11 ----------------------------------------------------------------------------------------------- */
 
@@ -402,10 +404,12 @@ static void shot_start(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Render
     D3D11_TEXTURE2D_DESC td;
     ID3D11Texture2D_GetDesc((ID3D11Texture2D*)src, &td);
     if (td.SampleDesc.Count > 1 || (td.Format != DXGI_FORMAT_B8G8R8A8_UNORM && td.Format != DXGI_FORMAT_R8G8B8A8_UNORM &&
-                                    td.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB && td.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)) {
+                                    td.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB && td.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
+                                    td.Format != DXGI_FORMAT_R16G16B16A16_FLOAT)) {
         fprintf(stderr, "[menu] screenshot: back buffer format %d not supported\n", (int)td.Format);
     } else {
-        int bgra = td.Format == DXGI_FORMAT_B8G8R8A8_UNORM || td.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        /* (hdr: R16G16B16A16_FLOAT = the HDR present's composite, SDR values with highlights above 1: clipped) */
+        int bgra = td.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 2 : td.Format == DXGI_FORMAT_B8G8R8A8_UNORM || td.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
         td.Usage = D3D11_USAGE_STAGING;
         td.BindFlags = 0;
         td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -434,7 +438,21 @@ static void shot_poll(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
             for (int y = 0; y < h; y++) {
                 const uint32_t* s = (const uint32_t*)((const uint8_t*)m.pData + (size_t)y * m.RowPitch);
                 uint32_t* d = px + (size_t)y * w;
-                if (pend.bgra) memcpy(d, s, (size_t)w * 4);
+                if (pend.bgra == 2) {            /* (hdr) half floats -> BGRX bytes */
+                    const uint16_t* hs = (const uint16_t*)((const uint8_t*)m.pData + (size_t)y * m.RowPitch);
+                    for (int x = 0; x < w; x++) {
+                        uint32_t v = 0;
+                        for (int k = 0; k < 3; k++) {
+                            uint16_t hv = hs[x * 4 + k];
+                            int e = (hv >> 10) & 31, mt = hv & 1023;
+                            float f = (hv & 0x8000) ? 0.0f : e == 0 ? (float)mt / 16777216.0f : e == 31 ? 1.0f
+                                    : ldexpf(1.0f + (float)mt / 1024.0f, e - 15);
+                            int b = f >= 1.0f ? 255 : (int)(f * 255.0f + 0.5f);
+                            v |= (uint32_t)b << (16 - 8 * k);
+                        }
+                        d[x] = v;
+                    }
+                } else if (pend.bgra) memcpy(d, s, (size_t)w * 4);
                 else for (int x = 0; x < w; x++) d[x] = (s[x] & 0xFF00FF00u) | (s[x] & 0xFF) << 16 | (s[x] >> 16 & 0xFF);
             }
             shot_submit(px, w, h, pend.autop, pend.path);
