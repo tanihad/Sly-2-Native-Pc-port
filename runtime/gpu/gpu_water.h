@@ -23,7 +23,7 @@
  * 3 (confidence, weight). Log (PS2_REIM_LOG=1): a "reim-water" line every 600 post passes. GPU profile: "reim-water". */
 
 static struct {
-    int env, on, dbg;
+    int env, on, dbg, ab;
     float k, f0, ripple, len, hist, sky, wmax;
     ID3D11Texture2D* m;                  /* the mask (R32: DSV D32_FLOAT, SRV R32_FLOAT) */
     ID3D11DepthStencilView* m_dsv;
@@ -56,6 +56,7 @@ static void wa_env(void) {
     WA.env = 1;
     const char* e = getenv("PS2_REIM_WATER"); WA.on = !(e && *e == '0');
     e = getenv("PS2_REIM_WATER_DBG"); WA.dbg = e && *e ? atoi(e) : 0;
+    e = getenv("PS2_REIM_WATER_AB"); WA.ab = e && *e == '1';
     WA.k = lt_envf("PS2_REIM_WATER_K", 1.0f);
     WA.f0 = lt_envf("PS2_REIM_WATER_F0", 0.10f);
     WA.ripple = lt_envf("PS2_REIM_WATER_RIPPLE", 1.0f);
@@ -66,6 +67,9 @@ static void wa_env(void) {
 }
 /* this frame takes reflections (PS2_REIM_X=32768: A off, B on) */
 static int wa_active(void) { wa_env(); return WA.on && re_x(32768, 1); }
+/* this frame computes them (with PS2_REIM_WATER_AB=1 also in A phases, not shown: the history stays as in play - a fair
+ * stability A/B; without it A phases do no water work at all - the cost A/B) */
+static int wa_compute(void) { wa_env(); return WA.on && (WA.ab || re_x(32768, 1)); }
 
 static void wa_release(void) {
     GPU_RELEASE(WA.m_dsv); GPU_RELEASE(WA.m_srv); GPU_RELEASE(WA.m);
@@ -80,7 +84,7 @@ static void wa_release(void) {
  * Called in reim_post with the frame's world (S == &RS). Returns 1 when some water was drawn. */
 static int reim_water_mask(const reim_scene* S, const float* rndc, int pw, int ph, int hw, int hh) {
     WA.drawn = 0;
-    if (!wa_active() || !S->nops || !S->pv_ok || S->fd != X.fd || !X.fd || rndc[0] == 0.0f || rndc[2] == 0.0f) return 0;
+    if (!wa_compute() || !S->nops || !S->pv_ok || S->fd != X.fd || !X.fd || rndc[0] == 0.0f || rndc[2] == 0.0f) return 0;
     if (!WA.m || WA.mw != hw || WA.mh != hh) {
         WA.mw = WA.mh = 0;
         if (!sm_tex2(&WA.m, &WA.m_dsv, &WA.m_srv, hw, hh)) return 0;
@@ -172,8 +176,9 @@ static void reim_water(mtarget* c, mtarget* z, const reim_scene* S, float* cb, c
     WA.clock += (float)(1.0 / (hz > 1.0 ? hz : 60.0));
     if (WA.clock > 3600.0f) WA.clock -= 3600.0f;
     WA.frames++;
-    if (!WA.drawn || !wa_active()) { WA.have_prev = 0; return; }
+    if (!WA.drawn || !wa_compute()) { WA.have_prev = 0; WA.drawn = 0; return; }
     WA.drawn = 0;
+    int show = wa_active();
     if (!wa_tex(hw, hh) || !RR.t[RT_PIC] || !c->pic) return;
     if (!WA.cb) {
         D3D11_BUFFER_DESC bd;
@@ -218,13 +223,15 @@ static void reim_water(mtarget* c, mtarget* z, const reim_scene* S, float* cb, c
     wa_unbind();
     WA.cur = nx;
     /* onto the picture (RGB) */
-    cb[0] = (float)pw; cb[1] = (float)ph; cb[2] = 1.0f / (float)pw; cb[3] = 1.0f / (float)ph;
-    cb[4] = (float)hw; cb[5] = (float)hh; cb[6] = 1.0f / (float)hw; cb[7] = 1.0f / (float)hh;
-    lt_cb(cb, 36);
-    int ms = z->n > 1 && !z->alias;
-    lt_srv(17, z->srv); lt_srv(18, stats); lt_srv(19, RR.srv[RT_PIC]); lt_srv(32, WA.m_srv); lt_srv(34, WA.srv[nx]);
-    lt_pass(c->prtv, pw, ph, ms ? GPU_SH_ps_reim_wcomp1 : GPU_SH_ps_reim_wcomp0, blend_state(BL_OFF, 7));
-    wa_unbind();
+    if (show) {
+        cb[0] = (float)pw; cb[1] = (float)ph; cb[2] = 1.0f / (float)pw; cb[3] = 1.0f / (float)ph;
+        cb[4] = (float)hw; cb[5] = (float)hh; cb[6] = 1.0f / (float)hw; cb[7] = 1.0f / (float)hh;
+        lt_cb(cb, 36);
+        int ms = z->n > 1 && !z->alias;
+        lt_srv(17, z->srv); lt_srv(18, stats); lt_srv(19, RR.srv[RT_PIC]); lt_srv(32, WA.m_srv); lt_srv(34, WA.srv[nx]);
+        lt_pass(c->prtv, pw, ph, ms ? GPU_SH_ps_reim_wcomp1 : GPU_SH_ps_reim_wcomp0, blend_state(BL_OFF, 7));
+        wa_unbind();
+    }
     memcpy(cb, keep, sizeof keep);
     lt_cb(cb, 36);
     memcpy(WA.ppv, S->pv, 64);
