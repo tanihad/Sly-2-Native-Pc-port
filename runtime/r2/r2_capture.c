@@ -1366,6 +1366,14 @@ void r2_cap_entry(ps2_ctx* ctx) {
                     }
                 }
                 if (!why) native = 1;
+                {   /* (chars, diagnostics) PS2_REIM_TESS_LOG=1: why a character mesh stays exact (once per mesh and reason) */
+                    static int tl2 = -1;
+                    if (tl2 < 0) { const char* te = getenv("PS2_REIM_TESS_LOG"); tl2 = te && *te == '1'; }
+                    if (tl2 && m && m->chr && (m->tlog & 2) == 0 && why) {
+                        ((r2_mesh*)m)->tlog |= 2;
+                        fprintf(stderr, "[chars] v%u mesh %08X class %d stays exact: why %d\n", ps2_vblank_count(), m->addr, cls, why);
+                    }
+                }
             }
         }
     }

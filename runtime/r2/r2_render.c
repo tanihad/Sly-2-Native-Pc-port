@@ -755,6 +755,20 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
     ph_ms[0] = p1 - p0; ph_ms[1] = p2 - p1; ph_ms[2] = p3 - p2; ph_ms[3] = p4 - p3;
     R.draws += (uint64_t)n;
     R.segments++;
+    {   /* (chars, diagnostics) PS2_REIM_TESS_LOG=1: the character draws of the main passes, tessellated or not */
+        static int tl = -1;
+        static uint64_t nchr, nclip, nseg;
+        if (tl < 0) { const char* e = getenv("PS2_REIM_TESS_LOG"); tl = e && *e == '1'; }
+        if (tl && !in->shadow && !in->mv) {
+            for (uint32_t i = 0; i < o->ndraw; i++) {
+                const r2_mesh* m = r2_mesh_get(dr[i].mesh);
+                if (m && m->chr) { nchr++; nclip += (dr[i].state >> 13) & 1; }
+            }
+            if (++nseg % 3000 == 0)
+                fprintf(stderr, "[chars] render: %llu character draws (%llu guard-band), %llu tessellated; tess %d reim %d level %d\n",
+                        (unsigned long long)nchr, (unsigned long long)nclip, (unsigned long long)R.tess_draws, tess, reim, in->tess);
+        }
+    }
     return n;
 }
 
