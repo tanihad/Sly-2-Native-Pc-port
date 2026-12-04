@@ -44,9 +44,11 @@ in the background, resumable, cancellable, with progress + estimates; cache key/
 - Unit suites all pass except `shot` (known flaky under load: 1 PNG, black at pad frame 300); run_tests 16/16.
 
 ## Next
-1. Gates running (build\exp\gates.ps1 -> build\exp\gates.txt: m9_exact S1+S3 -Game, gpu_diff_all).
-2. Lock + build\exp\measure.ps1 (prepare_gate -Mode both, owner_seed) for frame times; then fill the notes' numbers.
-3. shot unit suite again on a quieter PC; tex_pop_gate; gfx_stress_gate -Cold.
+1. Gates done: m9_exact S1+S3 -Game 57/57 identical, gpu_diff_all 28/28, gfx_stress -Cold PASS (1236 changes, 0
+   crashes); shot fails on this loaded PC with main's exe too (black picture at pad frame 300): environmental.
+2. build\exp\measure.ps1 -Tag pg2 waits for the lock in the background (output build\exp\measure_pg2.txt; if it is
+   gone, start it again: powershell -File build\exp\measure.ps1 -Mode both -Tag pg3); then fill the notes' numbers.
+3. tex_pop_gate (timed: under the lock, warm seed = build\exp\owner_seed).
 4. Final notes / progress entry, checkpoint complete, report.
 
 ## Findings / traps
