@@ -56,6 +56,10 @@ typedef struct {
     /* (shadows) shadow_sel 3: the lit entries only (a light block: the game lights them in the VU - characters, lit props),
      * drawn from the camera into the game-lit mask (gpu_reim.h); shadow_h: the target's height (0: shadow_size, square) */
     int shadow_h;
+    /* (chars) Look = Reimagined, smoother characters: the skinned meshes' draws through r2_tess.hlsl (Phong tessellation);
+     * tess_k = r2_tess_cb: weight scale, largest factor, tolerance (target pixels), -, debug. 0: off */
+    int tess;
+    float tess_k[8];
 } r2_exec_in;
 enum { R2X_BATCH = 1, R2X_STATE = 2 };
 

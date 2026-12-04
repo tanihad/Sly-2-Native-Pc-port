@@ -1508,6 +1508,30 @@ static void mft_r2(const gpu_front_frame_data* fd, const gpu_fop_r2* o) {
     light_note(fd, o);                   /* (light) */
 }
 
+/* (chars) smoother characters under Reimagined (r2_tess.hlsl; the EE's outline lines: r2_capture.c curve_set): the level
+ * (graphics quality: Low none; PS2_REIM_TESS=0..3 wins), the weight scale (PS2_REIM_TESS_A, 0.6), the largest factor and
+ * the chord tolerance in target pixels by level (x PS2_REIM_TESS_TOL), PS2_REIM_TESS_DBG=1 (every factor 1) / 2 (factors
+ * as colours). A/B: PS2_GPU_AB_R8=16384 (off in A phases). 0: off */
+int r2_tess_level(void);                 /* (r2/r2_outline.c) */
+static int mft_tess(float k[8]) {
+    static int env = 0;
+    static float alpha, tolk, dbg;
+    if (!env) {
+        env = 1;
+        alpha = lt_envf("PS2_REIM_TESS_A", 0.6f);
+        tolk = lt_envf("PS2_REIM_TESS_TOL", 1.0f);
+        dbg = lt_envf("PS2_REIM_TESS_DBG", 0.0f);
+    }
+    int lv = r2_tess_level();
+    if (lv <= 0 || alpha <= 0.0f || !r8p_on(R8P_TESS)) return 0;
+    memset(k, 0, 8 * sizeof(float));
+    k[0] = alpha;
+    k[1] = lv >= 3 ? 12.0f : lv == 2 ? 8.0f : 5.0f;
+    k[2] = (lv >= 3 ? 0.25f : lv == 2 ? 0.35f : 0.5f) * tolk;
+    k[4] = dbg;
+    return lv;
+}
+
 static int mft_et_w;                     /* (tex) the segment's surface width (PS2_TEX_SPLIT) */
 static void mft_et_bind(void) { et_bind_ps(mft_et_w); }
 static void mft_r2_seg(const gpu_front_frame_data* fd, const gpu_fop_r2* o, int opt) {
@@ -1531,6 +1555,7 @@ static void mft_r2_seg(const gpu_front_frame_data* fd, const gpu_fop_r2* o, int 
     in.reim = lt_reim();                 /* (reimagine) the R2_ENH=2 pipelines: specular, rim, the normal hook */
     in.spec = in.reim ? reim_spec() : 0.0f;
     if (in.reim) reim_r2k(in.reim_k);   /* (reimagine) the surface maps' constants */
+    if (in.reim) in.tess = mft_tess(in.tess_k);   /* (chars) */
     in.etex = et_enabled();              /* (tex) Enhanced textures */
     in.etex_bind = mft_et_bind;
     mft_et_w = c->w;

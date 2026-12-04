@@ -130,7 +130,7 @@ typedef struct {                 /* 48 bytes, also the GPU vertex layout (shader
     uint32_t nrm;                /* normal, V4-8 signed: x | y << 8 | z << 16 | w << 24 (bytes) */
     uint32_t lcol;               /* colour V4-8: R | G << 8 | B << 16 | A << 24 */
     uint32_t wts;                /* bone weights V4-8 (unsigned bytes) */
-    uint32_t pad;
+    uint32_t pad;                /* (chars) skinned meshes: the smooth normal s8 x, y, z and its weight u8 (r2_mesh_smooth); 0 none */
 } r2_vtx;
 
 typedef struct {                 /* one pass (material packet) of a sub-batch */
@@ -217,6 +217,10 @@ extern const char* const r2m_reason[R2M_N];
 /* Decode the chain at addr (form 0 / 1) from EE memory ram (32 MB); *out is malloc'ed (r2_mesh_free). Returns R2M_*. */
 int r2_mesh_decode(const uint8_t* ram, uint32_t addr, int form, r2_mesh** out);
 void r2_mesh_free(r2_mesh* m);
+/* (chars) smoother characters (shaders/r2_tess.hlsl): a skinned mesh's smooth normals and weights into r2_vtx.pad (r2_mesh_decode
+ * does it); r2_smooth_find: the packed word of a rest position seen in a skinned mesh (the outline program's vertices) */
+void r2_mesh_smooth(r2_mesh* m);
+int r2_smooth_find(const float p[3], uint32_t* v);
 /* (r2-m3, oracle) the lit routine ra's sub-batches in a VU1 data memory image (1024 qw) with TOP = top */
 int r2_lit_decode_vu(const uint32_t (*vu)[4], uint32_t top, uint32_t ra, r2_mesh** out);
 
@@ -278,6 +282,14 @@ void r2_lit_eval(const r2_vtx* v, const r2_batch* b, const float lb[R2_LIGHT_QW]
  * on entry; 0x07F0 a batch: *x = the set-up's buffer) on the VU1 data memory image vu (modified as the VU would), the
  * GIF packets it XGKICKs appended to out (cap bytes, *nout used). 0: unknown routine or out full. */
 int r2_outline_run(uint32_t (*vu)[4], uint32_t addr, uint32_t* x, uint8_t* out, uint32_t cap, uint32_t* nout);
+extern void (*r2_outline_tap)(uint32_t (*vu)[4], uint32_t X);   /* (chars, diagnostics) each batch before its skinning */
+/* (chars) smoother characters: the silhouette lines along the tessellated meshes' Phong curves (r2_outline.c; off: the
+ * program's own lines, bit for bit). Set by the capture around an outline entry's run (Look = Reimagined, Quality > Low):
+ * weight scale (shaders/r2_tess.hlsl tq.x), the chord tolerance in GS pixels, the most lines per edge; lines: counted */
+typedef struct { int on; float alpha, tol; int kmax; uint32_t lines; } r2_curve_cfg;
+extern r2_curve_cfg r2_curve;
+void r2_tess_config(int level);          /* gfx.c: graphics quality 0 Low (off) .. 3 Ultra */
+int r2_tess_level(void);                 /* the level in effect (PS2_REIM_TESS=0..3 wins) */
 /* an outline entry's mesh chain (after its header) as a script of VU writes and MSCALs (r2_mesh.c) */
 typedef struct r2_oscript r2_oscript;
 int r2_outline_decode(const uint8_t* ram, uint32_t hdr, uint32_t mesh, r2_oscript** out);
