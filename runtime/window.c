@@ -691,7 +691,15 @@ static HWND volatile g_hwnd;             /* published once the window and render
 
 extern void pcmenu_pad(int port, void* pad) __attribute__((weak));   /* (pc-menu2) menu_game.c: Esc / PS on the game's menus */
 
+extern int prepare_child_on(void) __attribute__((weak));   /* (prepall) runtime/prepare.c: the census process */
+extern void prepare_child_pad(pad_input* out) __attribute__((weak));
+
 void window_get_input(int port, pad_input* out) {
+    if (prepare_child_on && prepare_child_on()) {   /* (prepall) never the player's controllers or keys: its own presses */
+        pad_clear(out);
+        if (port == 0 && prepare_child_pad) prepare_child_pad(out);
+        return;
+    }
     input_get_pad(port, out);
     script_apply(port, out);                                  /* PS2_INPUT test scripts */
     if (pcmenu_pad) pcmenu_pad(port, out);

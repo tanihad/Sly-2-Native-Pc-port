@@ -96,6 +96,12 @@ static void h_display(int* w, int* h, int* hz) {
 }
 static int h_monitors(void) { int n = host.monitor_count ? host.monitor_count() : 1; return n < 1 ? 1 : n; }
 static int h_window_mode(void) { return host.window_mode ? host.window_mode() : ps2_settings.win_fullscreen; }
+/* (prepall) "Prepare all levels": the status (MENU_PREP_NONE without a host) and its serial */
+static unsigned h_prep(menu_prep* p) {
+    memset(p, 0, sizeof *p);
+    p->textures_left = -1;
+    return host.prep_status ? host.prep_status(p) : 0;
+}
 static unsigned long long now_ms(void) { return host.now_ms ? host.now_ms() : GetTickCount64(); }
 
 /* ---- staged values (Apply) ---------------------------------------------------------------------------------- */
@@ -769,6 +775,44 @@ static void sub_row(menu_row* rows, int* n, int id, const char* label, const cha
     if (r) r->changed = row_changed(id);
 }
 
+/* (prepall) Graphics > "Prepare all levels" (Look = Reimagined): an action whose value is the status */
+static void prep_row(menu_row* rows, int* n, int gpu) {
+    menu_prep p;
+    h_prep(&p);
+    menu_row* r = row_new(rows, n, MENU_ROW_PREPARE, MENU_ITEM_ACTION, "Prepare all levels", "");
+    if (!r) return;
+    switch (p.state) {
+    case MENU_PREP_RUNNING:
+        if (p.levels_done >= p.levels_total) snprintf(r->value, sizeof r->value, "Finishing");
+        else snprintf(r->value, sizeof r->value, "Preparing: %d of %d", p.levels_done, p.levels_total);
+        if (p.textures_left > 0)
+            snprintf(r->desc, sizeof r->desc, "Building the Reimagined textures of every level: %d of %d levels looked at, %d "
+                     "textures still to build. About %d min left; keep playing meanwhile. Select to stop (what is done is kept).",
+                     p.levels_done, p.levels_total, p.textures_left, p.minutes < 1 ? 1 : p.minutes);
+        else
+            snprintf(r->desc, sizeof r->desc, "Building the Reimagined textures of every level: %d of %d levels done. About %d min "
+                     "left; keep playing meanwhile. Select to stop (what is done is kept).", p.levels_done, p.levels_total,
+                     p.minutes < 1 ? 1 : p.minutes);
+        break;
+    case MENU_PREP_DONE:
+        snprintf(r->value, sizeof r->value, "All %d levels ready", p.levels_total);
+        snprintf(r->desc, sizeof r->desc, "The Reimagined textures of every level are ready: none are built while you play.");
+        break;
+    default:
+        if (p.levels_done > 0) snprintf(r->value, sizeof r->value, "%d of %d ready", p.levels_done, p.levels_total);
+        else snprintf(r->value, sizeof r->value, "Not started");
+        snprintf(r->desc, sizeof r->desc, "Builds the Reimagined textures of every level now, so none have to be built while you "
+                 "play. About %d min and %d MB of disk space. Runs while you play; if you quit, it continues next time.",
+                 p.minutes < 1 ? 1 : p.minutes, p.mb < 1 ? 1 : p.mb);
+        break;
+    }
+    if (!gpu || p.state == MENU_PREP_NONE) disable(r, "GPU renderer only");
+    else if (ps2_settings.look != SETTINGS_LOOK_REIMAGINED) disable(r, "Apply the Reimagined look first");
+    else if (!PE.textures_enhanced) disable(r, "Needs Enhanced textures (Advanced graphics)");
+    else if (p.state == MENU_PREP_DONE) { r->enabled = 0; r->can_left = r->can_right = 0; }   /* (nothing to do; no note) */
+    else if (p.state == MENU_PREP_IDLE && p.disk_low) disable(r, "Not enough free disk space");
+}
+
 static int build_rows(int page, menu_row* rows) {
     int n = 0;
     menu_row* r;
@@ -828,6 +872,7 @@ static int build_rows(int page, menu_row* rows) {
         r = last(rows, n);
         if (!gpu) disable(r, gpu_only);
         retro_lock(r);
+        if (PE.look == SETTINGS_LOOK_REIMAGINED && host.prep_status) prep_row(rows, &n, gpu);   /* (prepall) */
         sub_row(rows, &n, MENU_ROW_GFX_ADV, "Advanced graphics",
                 "Lighting, textures, the renderer, rendering mode, scaling filter, motion blur, TV effects and the HUD layout.");
         break;
@@ -1140,6 +1185,14 @@ static void activate(menu_row* r) {
     case MENU_ROW_GFX_ADV: set_page(MENU_PAGE_GFX_ADV); break;
     case MENU_ROW_CTL_ADV: set_page(MENU_PAGE_CTL_ADV); break;
     case MENU_ROW_QUIT: st.dialog = MENU_DLG_QUIT; st.dlg_focus = 0; break;
+    case MENU_ROW_PREPARE: {             /* (prepall) asks first: start (time and disk) / stop */
+        menu_prep p;
+        h_prep(&p);
+        if (!r->enabled) break;
+        if (p.state == MENU_PREP_RUNNING) { st.dialog = MENU_DLG_PREP_STOP; st.dlg_focus = 2; }
+        else if (p.state == MENU_PREP_IDLE) { st.dialog = MENU_DLG_PREP_START; st.dlg_focus = 0; }
+        break;
+    }
     default: break;
     }
 }
@@ -1193,6 +1246,14 @@ static void dialog_answer(int b) {
         } else {
             st.dialog = MENU_DLG_NONE;   /* Cancel: back to the menu */
         }
+        break;
+    case MENU_DLG_PREP_START:            /* (prepall) */
+        st.dialog = MENU_DLG_NONE;
+        if (b == 0 && host.prep_start) host.prep_start();
+        break;
+    case MENU_DLG_PREP_STOP:
+        st.dialog = MENU_DLG_NONE;
+        if (b == 0 && host.prep_stop) host.prep_stop();
         break;
     default: st.dialog = MENU_DLG_NONE; break;
     }
@@ -1446,7 +1507,9 @@ void menu_keep_tick(void) {
 }
 
 uint32_t menu_version(void) {
-    return (uint32_t)st.serial * 2654435761u ^ (uint32_t)settings_serial ^ (uint32_t)st.open << 31;
+    uint32_t pv = 0;
+    if (st.open && host.prep_status) { menu_prep p; pv = h_prep(&p) * 40503u; }   /* (prepall: the status changes the picture) */
+    return (uint32_t)st.serial * 2654435761u ^ (uint32_t)settings_serial ^ (uint32_t)st.open << 31 ^ pv;
 }
 
 /* ---- layout ------------------------------------------------------------------------------------------------- */
@@ -1757,6 +1820,22 @@ void menu_get_view(menu_view* v, int cw, int ch) {
         snprintf(v->dlg_yes, sizeof v->dlg_yes, "Apply");
         snprintf(v->dlg_alt, sizeof v->dlg_alt, "Discard");
         snprintf(v->dlg_no, sizeof v->dlg_no, "Cancel");
+        break;
+    case MENU_DLG_PREP_START: {          /* (prepall) */
+        menu_prep p;
+        h_prep(&p);
+        snprintf(v->dlg_title, sizeof v->dlg_title, "Prepare all levels?");
+        snprintf(v->dlg_text, sizeof v->dlg_text, "About %d min and %d MB of disk space. It runs while you play, and continues "
+                 "next time if you quit. You can stop it here at any time.", p.minutes < 1 ? 1 : p.minutes, p.mb < 1 ? 1 : p.mb);
+        snprintf(v->dlg_yes, sizeof v->dlg_yes, "Start");
+        snprintf(v->dlg_no, sizeof v->dlg_no, "Cancel");
+        break;
+    }
+    case MENU_DLG_PREP_STOP:
+        snprintf(v->dlg_title, sizeof v->dlg_title, "Stop preparing the levels?");
+        snprintf(v->dlg_text, sizeof v->dlg_text, "What is done so far is kept: start again here to finish.");
+        snprintf(v->dlg_yes, sizeof v->dlg_yes, "Stop");
+        snprintf(v->dlg_no, sizeof v->dlg_no, "Keep going");
         break;
     default: break;
     }

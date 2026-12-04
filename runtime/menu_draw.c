@@ -278,7 +278,9 @@ static void draw_row(ui_list* L, const menu_view* v, const menu_layout* Y, int k
                  vx1 - vx0 + lft.w);
         break;
     case MENU_ITEM_ACTION:
-        arrow(L, rgt.x + rgt.w / 2.0f, ay, as, 1, ac);
+        if (row->value[0])                       /* (prepall: an action with a status, e.g. "Preparing: 12 of 41") */
+            text_box(L, (vx0 + vx1) / 2, (float)r.y, (float)r.h, vpx, row->value, vc, AL_CENTER, vx1 - vx0 - 8 * u);
+        if (row->enabled || row->id != MENU_ROW_PREPARE) arrow(L, rgt.x + rgt.w / 2.0f, ay, as, 1, ac);
         break;
     case MENU_ITEM_BIND: {
         if (v->capture && sel) {
