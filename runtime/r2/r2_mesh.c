@@ -921,8 +921,18 @@ int r2_smooth_find(const float p[3], uint32_t* v) {
 }
 
 static float sm_step(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+/* the crease fade: the copies' game normals (and each against the average) at least this far apart (cos) - weight 0 at
+ * sm_lo, 1 from sm_hi. Low-poly limbs are often flat-shaded (prism corners 60..90 degrees apart): those are what should
+ * round; only folds sharper than ~100 degrees (brims, soles, thin plates) stay creased. PS2_REIM_TESS_CREASE=<deg> */
+static float sm_lo = -0.42f, sm_hi = 0.09f;
 void r2_mesh_smooth(r2_mesh* m) {
     if (!(m->any_skin || m->any_lit) || !m->nvtx || m->nidx < 3) return;
+    static int env;
+    if (!env) {
+        env = 1;
+        const char* e = getenv("PS2_REIM_TESS_CREASE");
+        if (e && *e) { double d = atof(e) * 3.14159265358979 / 180.0; sm_lo = (float)cos(d + 0.26); sm_hi = (float)cos(d - 0.26); }
+    }
     uint32_t nv = m->nvtx, cap = 16;
     while (cap < nv * 2) cap <<= 1;
     uint32_t* wk = malloc(cap * 4);          /* position -> its first vertex (+1) */
@@ -1001,7 +1011,7 @@ void r2_mesh_smooth(r2_mesh* m) {
         if (l > 0) {
             int nx = (int)lround(A[0] / l * 127.0), ny = (int)lround(A[1] / l * 127.0), nz = (int)lround(A[2] / l * 127.0);
             /* the weight: 0 on borders; creases (the copies' normals apart, or far from the average) fade it out */
-            float w = bad[r] ? 0.0f : sm_step(0.17f, 0.64f, gmin[r]);   /* (cos 80 .. cos 50 degrees) */
+            float w = bad[r] ? 0.0f : sm_step(sm_lo, sm_hi, gmin[r]);   /* (default cos 115 .. cos 85 degrees) */
             uint32_t wb = (uint32_t)lroundf(w * 255.0f);
             v = (uint32_t)(uint8_t)(int8_t)nx | (uint32_t)(uint8_t)(int8_t)ny << 8 | (uint32_t)(uint8_t)(int8_t)nz << 16 | wb << 24;
             if (!v) v = 1u << 16;                /* (0 means "none": a flat (0, 0, 0) normal never happens with l > 0) */

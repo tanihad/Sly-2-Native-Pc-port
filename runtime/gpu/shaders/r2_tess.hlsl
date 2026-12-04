@@ -240,6 +240,11 @@ R2O r2_ds_tess(R2TF f, float3 b : SV_DomainLocation, const OutputPatch<R2T, 3> p
         o.col = float4(m >= 4.0 ? 255.0 : 0.0, m >= 2.0 && m < 4.0 ? 255.0 : 0.0, m < 2.0 ? 255.0 : 0.0, o.col.w);
         o.lx.x = 0u;
     }
+    if (tq2.x == 3.0) {                  // (debug: the corners' weights: green 1 .. red 0)
+        float a = (p[0].sn.w * b.x + p[1].sn.w * b.y + p[2].sn.w * b.z) / max(tq.x, 1e-6);
+        o.col = float4(255.0 * (1.0 - a), 255.0 * a, 0.0, o.col.w);
+        o.lx.x = 0u;
+    }
     return o;
 }
 

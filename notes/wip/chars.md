@@ -21,6 +21,15 @@ different AI model clearly better for character textures (no downloads).
   r2_tess_config by Quality; gpu_exec_mft.h mft_tess; R8P_TESS = 16384 (A/B); gpu_d3d11.c skips h/d shaders at the
   startup check. Diagnostics: PS2_CHARS_DUMP, PS2_REIM_TESS_DBG=1/2, chars.txt in PS2_TEX_DUMP's folder.
 
+- Part B measured (build\partb\chars; scripts/char_tex_eval.py): the 19 character textures of the ep1 safehouse (Sly,
+  Bentley, Murray: 32x16 .. 256x128) from a PS2_TEX_DUMP run; variants: the owner's own in-game x4plus images (his cache,
+  read only, 17 matched: restore + clarity), raw x4plus, x4plus after the de-dither prefilter, raw anime 6B, 6B -> x4plus
+  chain. Medians: game_x4 fid 38.9 dB sharp 2.37 ring 2.6 % noise 1.03; x4 38.2 / 1.58 / 0.6 / 0.65; x4 de-dither 34.8 /
+  1.34 / 0.3 / 0.67; 6B 37.3 / 1.32 / 1.6 / 0.18; chain 34.5 / 1.62 / 1.8 / 0.64. Character art is flat cel paint with a
+  few drawn lines; 6B flattens the paint grain (noise 0.18) and is softer with more halo at lines, prefilter / chain lose
+  fidelity. Verdict: no new model needed (x4plus + the game's restore / clarity is the best on disk; the faceting is the
+  geometry - part A).
+
 ## In progress
 - First pictures (ep1 hub safehouse: Bentley, Sly, Murray at 4000). Checking that tessellation happens (DBG=2) and the
   A/B difference on adjacent frames (Phase 1).
