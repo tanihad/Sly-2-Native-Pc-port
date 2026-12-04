@@ -42,11 +42,16 @@ no self-shadowing, no extra flicker. Faithful / Retro shaders byte-identical to 
 - v3 cost (X=16512, ~21 800 frames a phase): 6.276 -> 6.428 ms (+0.152; reim-smap 0.054 -> 0.177, reim-shadow
   0.331 -> 0.350); per-frame mean 6.309 -> 6.428, p99 9.570 -> 9.727.
 
+- cost X=16384 (characters only): 6.400 -> 6.451 (+0.051; reim-smap +0.061, reim-shadow +0.009).
+- Gates on v3: gpu_diff_all 28/28; m9_exact S1+S3 -Game all identical (base = main's gpu_diff_mixed_s1 gs_replay copy);
+  r2_sweep Faithful 9/9. Notes section "Characters in world shadows" written (gates line pending).
+
 ## In progress
-- cost X=16384 alone (the characters' part).
+- r2_sweep Reimagined (PS2_REIMAGINE=1).
 
 ## Next
-1. Full gates (gpu_diff_all, m9_exact S1+S3 -Game, r2_sweep F+R, stability warm+cold, gfx_stress -Cold), notes.
+1. stability warm + -Cold, gfx_stress -Cold, run_tests summary, shader compare on final, notes gates line
+2. Full gates (gpu_diff_all, m9_exact S1+S3 -Game, r2_sweep F+R, stability warm+cold, gfx_stress -Cold), notes.
 
 ## Findings / traps
 - `rd` is a PowerShell alias of Remove-Item: a helper function named rd deleted its input files.
