@@ -1318,6 +1318,8 @@ void r2_cap_entry(ps2_ctx* ctx) {
             if (!handle) { why = 3; if (reason < 0) st.exact_budget++; else st.exact_decode++; }
             else {
                 const r2_mesh* m = r2_mesh_get(handle);
+                /* (chars) a character's mesh: skinned, or in the characters' render class (11) - smoother characters */
+                if (m && m->smooth && (cls == 11 || m->any_skin)) r2_mesh_character((r2_mesh*)m);
                 if (form) {
                     if (!r2_header_parse(ps2_ram, c1, w, vu8)) { why = 4; st.exact_header++; }
                 } else {

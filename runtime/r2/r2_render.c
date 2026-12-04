@@ -417,6 +417,18 @@ int r2_render_segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_by
     return n;
 }
 
+/* (chars) a draw of this mesh is a character's (tessellated): a mesh with smooth normals (r2_mesh_smooth: lit or skinned)
+ * that the EE marked a character's (r2_mesh_character: skinned, or drawn in the characters' render class 11 - heads, hats,
+ * held props are rigid lit meshes there; its outline lines follow the same curves). PS2_REIM_TESS_SEL=0: skinned meshes
+ * only (diagnostics: their outlines may then be curved without them), 2: every lit / skinned mesh */
+static int tess_mesh(const r2_mesh* m, int fba) {
+    static int sel = -1;
+    (void)fba;
+    if (sel < 0) { const char* e = getenv("PS2_REIM_TESS_SEL"); sel = e && *e ? atoi(e) : 1; }
+    if (!m || !m->smooth) return 0;
+    return sel == 0 ? m->any_skin : sel == 1 ? m->chr : 1;
+}
+
 static double ph_now(void) {
     static double qf;
     LARGE_INTEGER t;
@@ -466,6 +478,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
      * be the targets' here (a rescale between the two would misplace every vertex). */
     if (dr[0].seg_off + sizeof(gpu_r2_seg) > fdata_bytes) return 0;
     const gpu_r2_seg* sg = (const gpu_r2_seg*)(fdata + dr[0].seg_off);
+    int fba = (sg->flags & 1) != 0;      /* (chars) the characters' render class (11: FBA around class 0) */
     if (!in->mft && (sg->kx != (float)in->kx || sg->ky != (float)in->ky)) { R.missing += o->ndraw; return 0; }
     float mft[4] = { in->mft ? in->sx : 0.0f, in->mft ? in->sy : 0.0f, in->mft ? (float)in->msaa : 0.0f, 0.0f };
     /* (light) Enhanced lighting's pipelines for this segment (modern frames), the rim strength in r2_misc.z */
@@ -554,7 +567,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                 if (st != (in->shadow_sel == 1)) continue;
             }
             int cut = in->shadow_at && R.shpipe_at && ((d->state >> 14) & 1);   /* (reimagine2: its alpha test splits it) */
-            if (mtess && !cut && m->any_skin && !((d->state >> 13) & 1)) cut = 2;   /* (chars) */
+            if (mtess && !cut && tess_mesh(m, fba) && !((d->state >> 13) & 1)) cut = 2;   /* (chars) */
             if (cut != at) { r2g_bind_pipe(R.d, cut == 2 ? R.shtess : cut ? R.shpipe_at : R.shpipe); at = cut; }
             r2g_draw_indexed(R.d, d->count, m->gpu_ibase + d->first, (int32_t)m->gpu_vbase, o->draw_off / 32u + i);
             ns++;
@@ -646,7 +659,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                         size_t ro = (size_t)mem[k] * 32u;
                         if (ro + sizeof(gpu_r2_draw) > fdata_bytes) break;
                         const r2_mesh* mm = r2_mesh_get(((const gpu_r2_draw*)(fdata + ro))->mesh);
-                        sk = mm && mm->any_skin;
+                        sk = tess_mesh(mm, fba);
                     }
                 }
                 if (sk) { r2g_bind_pipe(R.d, R.tsp[etex][1][disc ? (in->msaa > 1 ? 2 : 0) : 1]); R.tess_draws += pc[c].n; }
@@ -664,7 +677,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                 uint32_t i = pc[c].first;
                 const gpu_r2_draw* d = &dr[i];
                 const r2_mesh* m = r2_mesh_get(d->mesh);
-                if (tess && m && m->any_skin && !((st >> 13) & 1)) {   /* (chars) */
+                if (tess && tess_mesh(m, fba) && !((st >> 13) & 1)) {   /* (chars) */
                     r2g_bind_pipe(R.d, R.tsp[etex][0][disc ? (in->msaa > 1 ? 2 : 0) : 1]);
                     R.tess_draws++;
                 } else
@@ -708,7 +721,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
             n++;
             continue;
         }
-        if (tess && m->any_skin && !((st >> 13) & 1)) {   /* (chars) smoother characters */
+        if (tess && tess_mesh(m, fba) && !((st >> 13) & 1)) {   /* (chars) smoother characters */
             r2g_bind_pipe(R.d, R.tsp[etex][0][(st >> 14) & 1 ? (in->msaa > 1 ? 2 : 0) : 1]);
             R.tess_draws++;
         } else

@@ -894,14 +894,14 @@ void r2_mesh_free(r2_mesh* m) {
 #define SM_TAB (1u << 17)
 typedef struct { uint32_t k[3], v; } sm_ent;
 static sm_ent* SM;
-static uint32_t sm_used;
+static uint32_t sm_used, sm_gen = 1;     /* (sm_gen: bumped when the table is emptied - the meshes publish again) */
 static uint32_t sm_hash(const uint32_t k[3]) {
     uint32_t h = k[0] * 0x9E3779B1u ^ (k[1] * 0x85EBCA77u) ^ (k[2] * 0xC2B2AE3Du);
     return (h ^ (h >> 15)) & (SM_TAB - 1);
 }
 static void sm_put(const uint32_t k[3], uint32_t v) {
     if (!SM && !(SM = calloc(SM_TAB, sizeof *SM))) return;
-    if (sm_used > SM_TAB / 5 * 3) { memset(SM, 0, SM_TAB * sizeof *SM); sm_used = 0; }   /* (full of old levels' meshes) */
+    if (sm_used > SM_TAB / 5 * 3) { memset(SM, 0, SM_TAB * sizeof *SM); sm_used = 0; sm_gen++; }   /* (old levels' meshes) */
     for (uint32_t h = sm_hash(k), n = 0; n < SM_TAB; n++, h = (h + 1) & (SM_TAB - 1)) {
         sm_ent* e = &SM[h];
         if (!e->v) { memcpy(e->k, k, 12); e->v = v; sm_used++; return; }
@@ -922,7 +922,7 @@ int r2_smooth_find(const float p[3], uint32_t* v) {
 
 static float sm_step(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
 void r2_mesh_smooth(r2_mesh* m) {
-    if (!m->any_skin || !m->nvtx || m->nidx < 3) return;
+    if (!(m->any_skin || m->any_lit) || !m->nvtx || m->nidx < 3) return;
     uint32_t nv = m->nvtx, cap = 16;
     while (cap < nv * 2) cap <<= 1;
     uint32_t* wk = malloc(cap * 4);          /* position -> its first vertex (+1) */
@@ -1007,10 +1007,20 @@ void r2_mesh_smooth(r2_mesh* m) {
             if (!v) v = 1u << 16;                /* (0 means "none": a flat (0, 0, 0) normal never happens with l > 0) */
         }
         m->vtx[i].pad = v;
-        if (i == r && v) { uint32_t k[3]; memcpy(k, &m->vtx[i].x, 12); sm_put(k, v); }
+        if (v >> 24) m->smooth = 1;
     }
 out:
     free(wk); free(wid); free(acc); free(gmin); free(ek); free(tk); free(bad);
+}
+
+/* (chars) the mesh is a character's (r2_capture.c: skinned, or drawn in the characters' render class): its draws get
+ * tessellated (r2_render.c) and its positions' words go into the table the outline entries look up (EE thread) */
+void r2_mesh_character(r2_mesh* m) {
+    if (!m->smooth || (m->chr && m->chr_gen == sm_gen)) return;
+    m->chr_gen = sm_gen;
+    for (uint32_t i = 0; i < m->nvtx; i++)
+        if (m->vtx[i].pad) { uint32_t k[3]; memcpy(k, &m->vtx[i].x, 12); sm_put(k, m->vtx[i].pad); }
+    m->chr = 1;
 }
 
 /* ---- the mesh store: handle = generation << 20 | index; a ring of 4 generations (frames in flight never span 4 level

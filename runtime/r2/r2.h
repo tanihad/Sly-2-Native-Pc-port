@@ -202,6 +202,9 @@ typedef struct r2_mesh {
     uint32_t hq_hi;              /* the entry's extra data: the header's qwords R2_HQ_LO .. hq_hi - 1 (bones, UV offsets) */
     uint16_t lpos_off;           /* 0x0298's object position: [11].w and [12].x of the first buffer (point lights) */
     uint16_t lpos_bone;
+    int smooth;                  /* (chars) r2_mesh_smooth gave some vertex a weight: its draws may be tessellated */
+    volatile int chr;            /* (chars) a character's mesh (r2_mesh_character, EE): tessellated, outlines curved */
+    uint32_t chr_gen;            /* (EE) the position table's generation it was published in */
     /* render thread (r2_render.c): residency in the generation's arena */
     volatile int gpu_state;      /* 0 not uploaded, 1 resident, -1 failed */
     uint32_t gpu_vbase, gpu_ibase;
@@ -220,6 +223,7 @@ void r2_mesh_free(r2_mesh* m);
 /* (chars) smoother characters (shaders/r2_tess.hlsl): a skinned mesh's smooth normals and weights into r2_vtx.pad (r2_mesh_decode
  * does it); r2_smooth_find: the packed word of a rest position seen in a skinned mesh (the outline program's vertices) */
 void r2_mesh_smooth(r2_mesh* m);
+void r2_mesh_character(r2_mesh* m);      /* (EE) the mesh is a character's: tessellated, its positions published */
 int r2_smooth_find(const float p[3], uint32_t* v);
 /* (r2-m3, oracle) the lit routine ra's sub-batches in a VU1 data memory image (1024 qw) with TOP = top */
 int r2_lit_decode_vu(const uint32_t (*vu)[4], uint32_t top, uint32_t ra, r2_mesh** out);
