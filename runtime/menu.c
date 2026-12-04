@@ -1189,7 +1189,7 @@ static void activate(menu_row* r) {
         menu_prep p;
         h_prep(&p);
         if (!r->enabled) break;
-        if (p.state == MENU_PREP_RUNNING) { st.dialog = MENU_DLG_PREP_STOP; st.dlg_focus = 2; }
+        if (p.state == MENU_PREP_RUNNING) { st.dialog = MENU_DLG_PREP_STOP; st.dlg_focus = 0; }
         else if (p.state == MENU_PREP_IDLE) { st.dialog = MENU_DLG_PREP_START; st.dlg_focus = 0; }
         break;
     }

@@ -24,6 +24,7 @@ extern void launch_exit(int code) __attribute__((weak));
 void warp_request_world(int wid);        /* warp.c */
 
 #define WID_CURRENT 0x003D4A68u          /* widCurrent (notes/warp.md) */
+#define WORLD_DESCS 0x003E1C40u          /* the per-world disc descriptors (warp.c): set once the title's level is in */
 #define MAXW 64
 
 /* every level a game can be in: the start worlds of scripts/warp_tasks.txt (9 hubs + 32 job worlds) */
@@ -165,9 +166,15 @@ void prepare_child_frame(void) {
     uint32_t wd, li, ls, ex;
     int pe;
     switch (C.phase) {
-    case 0:                              /* the title is up (~5 s of logos before it) */
-        if (vb >= 900) { progress_read(&C.pg); child_next(); }
+    case 0: {                            /* the title is up (~5 s of logos before it): its level loaded, the world table there */
+        uint32_t descs = 0;
+        if (ps2_ram) memcpy(&descs, ps2_ram + WORLD_DESCS, 4);
+        if (vb >= 900 && now == 0 && descs) {
+            if (!C.ms0) C.ms0 = GetTickCount64();
+            else if (GetTickCount64() - C.ms0 > 3000) { progress_read(&C.pg); child_next(); }   /* (3 s of the title drawn) */
+        }
         break;
+    }
     case 1:                              /* the level is being loaded (widCurrent changes as its load starts) */
         if (vb - C.t0 >= 180 && now == (uint32_t)C.world) { C.phase = 2; C.t0 = vb; C.pads = 0; }
         else if (vb - C.t0 > 3600) {
@@ -304,8 +311,9 @@ static int spawn_census(void) {
     _snwprintf(p, 760, L"%ls\\sly2.ini", run); p[759] = 0;
     FILE* f = _wfopen(p, L"wb");         /* (cheap: the textures are what it is for) */
     if (f) {
-        fputs("; written by the game for \"Prepare all levels\"\n[graphics]\nlook = faithful\nrender_scale = 100%\nmsaa = off\n"
-              "lighting = original\ntextures = enhanced\nmotion_blur = off\n\n[display]\nframe_rate = 30\n", f);
+        fputs("; written by the game for \"Prepare all levels\"\n[settings]\nversion = 2\n\n[graphics]\nlook = faithful\n"
+              "render_scale = 100%\nmsaa = off\nlighting = original\ntextures = enhanced\nmotion_blur = off\n\n"
+              "[display]\nframe_rate = 30\n", f);
         fclose(f);
     }
     wchar_t lp[760], lq[760];
@@ -329,6 +337,10 @@ static int spawn_census(void) {
     env_add(&eb, &en, &ecap, L"PS2_TEX_AI=1");
     env_add(&eb, &en, &ecap, L"PS2_TEX=1");
     env_add(&eb, &en, &ecap, L"PS2_GS_PRESENT_SIZE=640x360");
+    env_add(&eb, &en, &ecap, L"PS2_GS_SCALE=1");             /* (the smallest picture, kept: never a software fallback) */
+    env_add(&eb, &en, &ecap, L"PS2_GS_SW_FALLBACK=0");
+    env_add(&eb, &en, &ecap, L"PS2_TEX_UP=0");               /* (Enhanced images at the source's size: only the keys count) */
+    env_add(&eb, &en, &ecap, L"PS2_TEX_NRM=0");              /* (no surface maps) */
     _snwprintf(v, 1200, L"PS2_USER_DIR=%ls", run); v[1199] = 0; env_add(&eb, &en, &ecap, v);
     _snwprintf(v, 1200, L"PS2_AI_CACHE_DIR=%ls", cdir); v[1199] = 0; env_add(&eb, &en, &ecap, v);
     const wchar_t* disc = launch_run_disc ? launch_run_disc() : L"";
@@ -374,7 +386,8 @@ static int spawn_census(void) {
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     M.child = pi.hProcess;
-    fprintf(stderr, "[prepare] census started (pid %lu; log %ls)\n", (unsigned long)pi.dwProcessId, lp);
+    fprintf(stderr, "[prepare] census started (pid %lu; disc %ls%ls%ls; log %ls)\n", (unsigned long)pi.dwProcessId,
+            disc && *disc ? disc : L"(none)", elf && *elf ? L", executable " : L"", elf && *elf ? elf : L"", lp);
     return 1;
 }
 static void end_census(const char* why) {
