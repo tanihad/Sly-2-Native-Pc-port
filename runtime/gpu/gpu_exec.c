@@ -3572,6 +3572,10 @@ static void readmem_fn(void* arg) {
     if (!exec_init()) return;
     ID3D11DeviceContext* c = gpu_rt.ctx;
     unbind_all();
+    {
+        static int nlog;
+        if (getenv("PS2_HUDHD_LOG") && nlog++ < 20) gpu_log("hudhd: memory read-back of %d entries (the twins back to the grid)", a->n);
+    }
     mft_materialize_all();               /* (r2-m8: the modern frames' content back into the grid targets first) */
     for (int i = 1; i <= MAX_TARGETS; i++) ensure_zp_all(tgt((uint32_t)i));   /* (mixed frames: DSV-newer depth) */
     ID3D11DeviceContext_CopyResource(c, (ID3D11Resource*)X.scratch, (ID3D11Resource*)X.vram);

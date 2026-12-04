@@ -211,6 +211,11 @@ static int mft_surf(int id) {
     if (m->ms && m->w == w && m->h == h && m->n == M.n && m->pw == pw && m->ph == ph && m->depth == t->depth &&
         m->sx == M.rsx && m->sy == M.rsy && m->psx == M.osx && m->psy == M.osy)
         return 1;
+    if (getenv("PS2_HUDHD_LOG")) {       /* (hudhd, diagnostics) */
+        static int nlog;
+        if (nlog++ < 40) gpu_log("hudhd: twin %d recreated: %dx%d (was %dx%d) pic %dx%d (was %dx%d) n %d (was %d) truth %d", id, w, h,
+                                 m->w, m->h, pw, ph, m->pw, m->ph, M.n, m->n, m->truth);
+    }
     if (m->ms && m->truth != MT_GRID) mft_materialize(id);
     unbind_all();
     mft_surf_free(m);
@@ -484,6 +489,12 @@ static int mft_materialize_r(int id, const int* nr) {
     xtarget* t = tgt((uint32_t)id);
     if (!m->ms || m->truth == MT_GRID) return 1;
     if (!t) { m->truth = MT_GRID; return 0; }
+    if (getenv("PS2_HUDHD_LOG")) {       /* (hudhd, diagnostics) */
+        static int nlog;
+        if (nlog++ < 60 && X.fd)
+            gpu_log("hudhd: v%u target %d (truth %d) to the grid%s at op @%u kind %u", X.fd->vblank, id, m->truth, nr ? " (rect)" : "",
+                    X.curpos, X.curpos + sizeof(gpu_fop) <= X.fd->cmd_bytes ? ((const gpu_fop*)(X.fd->cmd + X.curpos))->op : 999u);
+    }
     int pc = PR.cur;
     int nx0 = nr ? nr[0] : 0, ny0 = nr ? nr[1] : 0, nx1 = nr ? nr[2] : t->w / t->kx, ny1 = nr ? nr[3] : t->h / t->ky;
     float r[4] = { (float)(nx0 * t->kx), (float)(ny0 * t->ky), (float)(nx1 * t->kx), (float)(ny1 * t->ky) };
@@ -2063,6 +2074,7 @@ static void hudhd_shot(ID3D11Texture2D* tex, int w, int h, uint32_t vb) {
             } else n = 0;
         }
         if (every < 1) every = 1;
+        if (e) gpu_log("hudhd: shots of modern frames from v%u, %d every %d, into %s", from, n, every, dir);
     }
     if (done >= n || vb < from) return;
     from = vb + (unsigned)every;         /* (the first modern frame at or after each target: VBlanks can be skipped) */
@@ -2071,7 +2083,7 @@ static void hudhd_shot(ID3D11Texture2D* tex, int w, int h, uint32_t vb) {
     td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1; td.SampleDesc.Count = 1; td.SampleDesc.Quality = 0;
     td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
     ID3D11Texture2D* st = NULL;
-    if (FAILED(ID3D11Device_CreateTexture2D(gpu_rt.dev, &td, NULL, &st)) || !st) return;
+    if (FAILED(ID3D11Device_CreateTexture2D(gpu_rt.dev, &td, NULL, &st)) || !st) { gpu_log("hudhd: shot v%u: no staging texture", vb); return; }
     D3D11_BOX box = { 0, 0, 0, (UINT)w, (UINT)h, 1 };
     ID3D11DeviceContext_CopySubresourceRegion(gpu_rt.ctx, (ID3D11Resource*)st, 0, 0, 0, 0, (ID3D11Resource*)tex, 0, &box);
     D3D11_MAPPED_SUBRESOURCE mp;
@@ -2104,8 +2116,17 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     int circ, x0, y0, lw, lh;
     int id = gpu_present_mft_layout(&in, &circ, &x0, &y0, &lw, &lh) ? o->src[circ] : 0;
     if (!id || !MT[id].ms || MT[id].truth == MT_GRID) {   /* (a picture of the grid, e.g. the first modern frame's) */
-        if (di->rb && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u MFT frame shows the grid (id %d ms %d truth %d)", fd->vblank, id, id ? MT[id].ms != NULL : -1, id ? MT[id].truth : -1);
-        mft_materialize_all();
+        if ((di->rb || fd->vblank % 120 == 0) && getenv("PS2_HUDHD_LOG"))
+            gpu_log("hudhd: v%u MFT frame shows the grid (id %d src %u/%u ms %d truth %d)", fd->vblank, id, o->src[0], o->src[1],
+                    id ? MT[id].ms != NULL : -1, id ? MT[id].truth : -1);
+        /* (hudhd) only the displayed targets go back to the grid: materializing every twin here also sent the target this
+         * frame drew (the back buffer, shown at the next VBlank) to the grid, so the next PRESENT fell back again - every
+         * modern frame was then shown from the grid (its HUD drawn at the output resolution, then shrunk to the integer
+         * grid and enlarged again by the presenter). PS2_HUDHD_PRESENT=0: the old way */
+        static int old = -1;
+        if (old < 0) { const char* e = getenv("PS2_HUDHD_PRESENT"); old = e && *e == '0'; }
+        if (old || !hudhd_on()) mft_materialize_all();
+        else for (int i = 0; i < 2; i++) if (o->src[i] && o->src[i] <= MAX_TARGETS) mft_materialize(o->src[i]);
         exec_present(fd, o);
         return;
     }
@@ -2118,6 +2139,7 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     if (M.mv_view) mft_mv_view(id);
     int w = M.ow < m->pw ? M.ow : m->pw, h = M.oh < m->ph ? M.oh : m->ph;
     ID3D11Texture2D* aa = hd_aa(id, w, h);   /* (hudhd) the 2D's edges anti-aliased */
+    if (fd->vblank % 120 == 0 && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u MFT picture %dx%d of target %d shown%s", fd->vblank, w, h, id, aa ? " (2D anti-aliased)" : "");
     gpu_present_mft_picture(aa ? aa : m->pic, w, h, (uint32_t)di->priv[15]);
     hudhd_shot(aa ? aa : m->pic, w, h, fd->vblank);
     if (di->rb && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u MFT picture %dx%d read back", fd->vblank, w, h);
