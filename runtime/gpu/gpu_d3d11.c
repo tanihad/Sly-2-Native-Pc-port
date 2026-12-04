@@ -216,6 +216,9 @@ static int shader_warmup(void) {
         size_t l = strlen(nm);
         int nr = l > 3 && !strcmp(nm + l - 3, "_nr");
         if (s || (nr && gpu_rt.caps.rovs) || (!nr && !gpu_rt.caps.rovs && !strncmp(nm, "ps_gs_", 6))) continue;
+        /* (chars) hull / domain shaders: optional (r2_render.c creates its tessellation pipelines itself and goes without
+         * them when the driver refuses) */
+        if (gpu_shaders[id].profile[0] == 'h' || gpu_shaders[id].profile[0] == 'd') continue;
         if (!shader_get(id, gpu_shaders[id].profile[0]) || (fail_test("shader") && n == 7)) {
             set_error("the driver cannot create shader %s", nm);
             return 0;

@@ -56,6 +56,8 @@ static struct {
     float tcb_v[8];
     int tcb_set;
     uint64_t tess_draws;
+    r2g_pipe* shtess;                    /* (chars) the game-lit mask's skinned draws: the same moved surface (r2_ds_tess_sh) */
+    int frame_tess;                      /* the last main segment drew with tessellation (the mask follows it) */
     r2g_pipe* shpipe;                    /* (reimagine) the shadow casters (r2.hlsl R2_SHADOW) and their constants */
     r2g_pipe* shpipe_at;                 /* (reimagine2) the cut-out casters (alpha test) */
     r2g_buf* shcb;
@@ -98,6 +100,8 @@ static void release_all(void) {
     for (int t = 0; t < 2; t++) for (int f = 0; f < 2; f++) for (int v = 0; v < 3; v++) { r2g_pipe_free(R.tsp[t][f][v]); R.tsp[t][f][v] = NULL; }
     R.tess_ok = 0;
     r2g_buf_free(R.tcb); R.tcb = NULL; R.tcb_set = 0;
+    r2g_pipe_free(R.shtess); R.shtess = NULL;
+    R.frame_tess = 0;
     r2g_pipe_free(R.shpipe); R.shpipe = NULL;
     r2g_pipe_free(R.shpipe_at); R.shpipe_at = NULL;
     r2g_buf_free(R.shcb); R.shcb = NULL;
@@ -278,6 +282,11 @@ static int init(const r2_exec_in* in) {
                 }
         if (R.tess_ok) R.tess_ok = (R.tcb = r2g_buf_create(R.d, R2G_BUF_CONSTANT, R2G_USAGE_DEFAULT, 32, NULL)) != NULL;
         if (!R.tess_ok) fprintf(stderr, "[r2] render: no tessellation pipelines (characters as they are)\n");
+        else {
+            r2g_pipe_desc d = { gpu_sh_vs_r2m_tess, sizeof gpu_sh_vs_r2m_tess, gpu_sh_ps_r2m_sh, sizeof gpu_sh_ps_r2m_sh, tattrs, 11,
+                                NULL, 0, gpu_sh_hs_r2m_tess, sizeof gpu_sh_hs_r2m_tess, gpu_sh_ds_r2m_tess_sh, sizeof gpu_sh_ds_r2m_tess_sh };
+            R.shtess = r2g_pipe_create(R.d, &d);
+        }
         r2g_pipe_desc sd = { gpu_sh_vs_r2m_sh, sizeof gpu_sh_vs_r2m_sh, gpu_sh_ps_r2m_sh, sizeof gpu_sh_ps_r2m_sh, attrs, 10, NULL, 0 };
         R.shpipe = r2g_pipe_create(R.d, &sd);
         r2g_pipe_desc sda = { gpu_sh_vs_r2m_sha, sizeof gpu_sh_vs_r2m_sha, gpu_sh_ps_r2m_sha, sizeof gpu_sh_ps_r2m_sha, attrs, 10, NULL, 0 };
@@ -442,7 +451,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
             for (uint32_t b = 0; b < m->nb; b++)
                 for (uint32_t p = 0; p < m->b[b].npass && p < 3; p++) {
                     const r2_pass* P = &m->b[b].pass[p];
-                    r2_tex_use u = { P->clamp, P->tex1, P->test, P->mflags, p };
+                    r2_tex_use u = { P->clamp, P->tex1, P->test, P->mflags, p, m->b[b].skin != 0 };
                     uint32_t v = in->texdec(in->texdec_user, P->tex0, &u), k = b * 3 + p;
                     if (v == m->gpu_tdec[k]) continue;
                     r2g_buf_write(R.d, ma->mb, (m->gpu_mbase + k) * MAT_BYTES + 60u, &v, 4);
@@ -503,6 +512,10 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
             memcpy(R.tp[1], rtsave, sizeof rtsave); memcpy(R.tp[0], rtsave0, sizeof rtsave0);
         }
         if (!R.shpipe || !R.shcb || !in->shadow_m || in->shadow_size <= 0) return 0;
+        /* (chars) the game-lit mask: the skinned draws as the frame drew them (tessellated) */
+        int mtess = in->shadow_sel == 3 && R.frame_tess && R.shtess && R.tcb_set;
+        r2g_tess_binds(R.d, mtess);
+        if (mtess) r2g_bind_constants(R.d, 4, R.tcb);
         r2g_buf_write(R.d, R.shcb, 0, in->shadow_m, 128);
         r2g_bind_targets_native(R.d, NULL, in->dsv);
         int shh = in->shadow_h > 0 ? in->shadow_h : in->shadow_size;
@@ -541,13 +554,15 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                 if (st != (in->shadow_sel == 1)) continue;
             }
             int cut = in->shadow_at && R.shpipe_at && ((d->state >> 14) & 1);   /* (reimagine2: its alpha test splits it) */
-            if (cut != at) { r2g_bind_pipe(R.d, cut ? R.shpipe_at : R.shpipe); at = cut; }
+            if (mtess && !cut && m->any_skin && !((d->state >> 13) & 1)) cut = 2;   /* (chars) */
+            if (cut != at) { r2g_bind_pipe(R.d, cut == 2 ? R.shtess : cut ? R.shpipe_at : R.shpipe); at = cut; }
             r2g_draw_indexed(R.d, d->count, m->gpu_ibase + d->first, (int32_t)m->gpu_vbase, o->draw_off / 32u + i);
             ns++;
         }
         r2g_bind_srv(R.d, 10, NULL);
         r2g_bind_srv(R.d, 11, NULL);
         r2g_end(R.d);
+        r2g_tess_binds(R.d, 0);
         return ns;
     }
     /* (tex) Enhanced textures' pipelines for this segment (modern frames, not the motion vectors) and their bindings */
@@ -556,6 +571,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
     /* (chars) smoother characters: the skinned meshes' draws (not the guard-band family) through the tessellation
      * pipelines; the stages' constants (b4) and views follow */
     int tess = reim && R.tess_ok && in->tess > 0 && !in->dbg_cull;
+    if (!in->mv) R.frame_tess = tess;
     r2g_tess_binds(R.d, tess);
     if (tess && (!R.tcb_set || memcmp(R.tcb_v, in->tess_k, sizeof R.tcb_v))) {
         memcpy(R.tcb_v, in->tess_k, sizeof R.tcb_v);

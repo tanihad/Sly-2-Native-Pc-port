@@ -9,20 +9,35 @@ different AI model clearly better for character textures (no downloads).
 ## Done
 - (start) git: C:\Users\tanih\Projects\sly2-decomp\tools\git\cmd\git.exe (dot-source the MAIN checkout's
   scripts\env.ps1: this worktree's tools\ is empty). Build: `& $ProjectPython scripts\build_game.py --release --out
-  <wt>\build\rel`.
+  <wt>\build\rel` (~1.5 min incremental). build\gpu_shaders_base.h = main's compiled shaders (byte compare later).
+- Data check (PS2_CHARS_DUMP=<dir>,<vblank>: skinned meshes + outline batches; scratchpad chd_an.py): the outline
+  program's edge lists are EXACTLY the skinned meshes' triangles (669 / 669 etc.), the same rest positions bit for bit,
+  so welded normals agree (0.00 deg). Characters: 80..1076 triangles, 6..539 positions; Phong bulge at edge middles
+  median 0.65 % of the model's size (alpha 1), p90 1.4 %.
+- Code (commit bd65292 + later): r2_mesh.c r2_mesh_smooth (welded area-weighted normals + weight in r2_vtx.pad, position
+  table r2_smooth_find); shaders/r2_tess.hlsl (VS / HS / DS, Phong, exact corners, canonical edge evaluation, mask DS);
+  r2gpu hull/domain support (r2g_tess_binds); r2_render.c tess pipelines (plain + pull families, game-lit mask);
+  r2_outline.c curved silhouette lines (curve_prep / curve_keep / edge_line); r2_capture.c curve_set; gfx.c
+  r2_tess_config by Quality; gpu_exec_mft.h mft_tess; R8P_TESS = 16384 (A/B); gpu_d3d11.c skips h/d shaders at the
+  startup check. Diagnostics: PS2_CHARS_DUMP, PS2_REIM_TESS_DBG=1/2, chars.txt in PS2_TEX_DUMP's folder.
 
 ## In progress
-- Design (below), baseline build.
+- First pictures (ep1 hub safehouse: Bentley, Sly, Murray at 4000). Checking that tessellation happens (DBG=2) and the
+  A/B difference on adjacent frames (Phase 1).
 
 ## Next
-1. Data check: outline batches' vertices vs the render meshes' vertices (same surface? positions shared?).
-2. Mesh side: smooth normals per welded position (+ crease factor) in r2_vtx.pad at decode; r2_tess.hlsl (HS/DS
-   Phong tessellation of skinned sub-batches); r2gpu hull/domain support; pipelines under Reimagined only.
-3. Outline side: r2_outline.c curved silhouette segments (same Phong edge curve) under Reimagined only.
-4. Switch PS2_REIM_TESS, Quality Low off; gates; notes "Smoother characters"; part B evaluation.
+1. Verify visually: factors, winding (cull), cracks, outlines on the curves; tune alpha / tolerance.
+2. Cost (GPU lock): PS2_GPU_AB=<n> PS2_GPU_AB_R8=16384 on the owner's settings, several characters.
+3. Part B: game runs with PS2_TEX_DUMP=3 (x4plus, then PS2_AI_WEIGHTS=build\ai\x4anime6b.bin) in character scenes;
+   offline variants (ai_textures.py upscale, AI_MODEL / AI_DITHER / AI_CHAIN); scripts/char_tex_eval.py numbers + sheets.
+4. Gates, notes "Smoother characters", final report.
 
 ## Findings / traps
 - R2 vertices are final GS screen positions from VU-exact arithmetic (w = 1, noperspective); the outline lines are
   produced on the EE (r2_outline.c, the outline program in C) from separate winged-edge lists {a, v0, v1, b} and drawn
   by the GS path (thin: analytic lines with round caps, Z GREATER against the mesh). A curved mesh silhouette needs
   curved outlines from the same edge curve, else the line sits inside the fill / gets hidden by the Z test.
+- gpu_d3d11.c creates every listed shader at start and fails the GPU renderer on an unknown profile: hull / domain
+  shaders are skipped there (r2_render.c creates its own and goes without them).
+- The PC is shared by ~7 game runs: a run reaches VBlank 4000 only after ~4-5 min; 150-200 s runs end too early.
+- No numpy / PIL: scripts use ai_textures.py's pure-Python PNG reader / writer.

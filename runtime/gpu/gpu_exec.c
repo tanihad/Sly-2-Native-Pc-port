@@ -2296,6 +2296,7 @@ static uint32_t td_r2(void* user, uint64_t t0, const r2_tex_use* use) {
     if (e && e->ver == ver) {
         e->frame = TD.frame;
         if (eflags >= 0) et_use(e, tw, th, (uint32_t)eflags, eref);
+        if (use && use->chr && ET.dump) et_chr[e - TD.ent] = 1;   /* (chars, diagnostics: dump\chars.txt) */
         return e->base + 1;
     }
     if (e && e->frame == TD.frame) return 0;
@@ -2344,6 +2345,7 @@ static uint32_t td_r2(void* user, uint64_t t0, const r2_tex_use* use) {
     if (e->ver == 0xFFFFFFFFu) return 0;
     if (redec) et_decoded(e);            /* (tex) */
     if (eflags >= 0) et_use(e, tw, th, (uint32_t)eflags, eref);
+    if (use && use->chr && ET.dump) et_chr[e - TD.ent] = 1;   /* (chars, diagnostics) */
     return base + 1;
 }
 

@@ -188,6 +188,31 @@ bool r2t_before(R2T a, R2T b) {          // a fixed order of two corners (their 
     return a.op.x != b.op.x ? a.op.x < b.op.x : a.op.y != b.op.y ? a.op.y < b.op.y : a.op.z < b.op.z;
 }
 
+
+// the moved point of domain location b (object space: P on the flat patch, Pd moved) and the blended (exact - model) offset
+void r2t_point(float3 b, const OutputPatch<R2T, 3> p, out float3 P, out float3 Pd, out float3 E) {
+    if (b.x == 0.0 || b.y == 0.0 || b.z == 0.0) {
+        // on an edge: its two corners in the fixed order, so the neighbour patch computes the same bits
+        R2T A, B;
+        float wa, wb;
+        if (b.z == 0.0) { A = p[0]; B = p[1]; wa = b.x; wb = b.y; }
+        else if (b.x == 0.0) { A = p[1]; B = p[2]; wa = b.y; wb = b.z; }
+        else { A = p[2]; B = p[0]; wa = b.z; wb = b.x; }
+        if (r2t_before(B, A)) { R2T T = A; A = B; B = T; float tw = wa; wa = wb; wb = tw; }
+        precise float3 q = A.op * wa + B.op * wb;
+        precise float3 qd = q - ((wa * A.sn.w * dot(q - A.op, A.sn.xyz)) * A.sn.xyz + (wb * B.sn.w * dot(q - B.op, B.sn.xyz)) * B.sn.xyz);
+        precise float3 e = (r2t_exact(A) - A.mp) * wa + (r2t_exact(B) - B.mp) * wb;
+        P = q; Pd = qd; E = e;
+    } else {
+        precise float3 q = p[0].op * b.x + p[1].op * b.y + p[2].op * b.z;
+        precise float3 qd = q - ((b.x * p[0].sn.w * dot(q - p[0].op, p[0].sn.xyz)) * p[0].sn.xyz +
+                                 (b.y * p[1].sn.w * dot(q - p[1].op, p[1].sn.xyz)) * p[1].sn.xyz +
+                                 (b.z * p[2].sn.w * dot(q - p[2].op, p[2].sn.xyz)) * p[2].sn.xyz);
+        precise float3 e = (r2t_exact(p[0]) - p[0].mp) * b.x + (r2t_exact(p[1]) - p[1].mp) * b.y + (r2t_exact(p[2]) - p[2].mp) * b.z;
+        P = q; Pd = qd; E = e;
+    }
+}
+
 [domain("tri")]
 R2O r2_ds_tess(R2TF f, float3 b : SV_DomainLocation, const OutputPatch<R2T, 3> p) {
     R2O o;
@@ -201,31 +226,14 @@ R2O r2_ds_tess(R2TF f, float3 b : SV_DomainLocation, const OutputPatch<R2T, 3> p
     o.lc = p[0].lc * b.x + p[1].lc * b.y + p[2].lc * b.z;
     float3 lv = p[0].lv * b.x + p[1].lv * b.y + p[2].lv * b.z;
     o.lv = lv;
-    precise float3 P, Pd, E;
     if (b.x == 1.0 || b.y == 1.0 || b.z == 1.0) {          // a corner: r2_vertex's own position
         o.pos = b.x == 1.0 ? p[0].pos : b.y == 1.0 ? p[1].pos : p[2].pos;
     } else {
-    if (b.x == 0.0 || b.y == 0.0 || b.z == 0.0) {
-        // on an edge: its two corners in the fixed order, so the neighbour patch computes the same bits
-        R2T A, B;
-        float wa, wb;
-        if (b.z == 0.0) { A = p[0]; B = p[1]; wa = b.x; wb = b.y; }
-        else if (b.x == 0.0) { A = p[1]; B = p[2]; wa = b.y; wb = b.z; }
-        else { A = p[2]; B = p[0]; wa = b.z; wb = b.x; }
-        if (r2t_before(B, A)) { R2T T = A; A = B; B = T; float tw = wa; wa = wb; wb = tw; }
-        P = A.op * wa + B.op * wb;
-        Pd = P - ((wa * A.sn.w * dot(P - A.op, A.sn.xyz)) * A.sn.xyz + (wb * B.sn.w * dot(P - B.op, B.sn.xyz)) * B.sn.xyz);
-        E = (r2t_exact(A) - A.mp) * wa + (r2t_exact(B) - B.mp) * wb;
-    } else {
-        P = p[0].op * b.x + p[1].op * b.y + p[2].op * b.z;
-        Pd = P - ((b.x * p[0].sn.w * dot(P - p[0].op, p[0].sn.xyz)) * p[0].sn.xyz +
-                  (b.y * p[1].sn.w * dot(P - p[1].op, p[1].sn.xyz)) * p[1].sn.xyz +
-                  (b.z * p[2].sn.w * dot(P - p[2].op, p[2].sn.xyz)) * p[2].sn.xyz);
-        E = (r2t_exact(p[0]) - p[0].mp) * b.x + (r2t_exact(p[1]) - p[1].mp) * b.y + (r2t_exact(p[2]) - p[2].mp) * b.z;
-    }
-    precise float3 s = r2t_model(p[0].ex.x, r2_seg(p[0].ex.y), Pd) + E;
-    o.pos = float4(s.x * (1.0 / 8192.0), -s.y * (1.0 / 8192.0), max(s.z, 0.0) * (1.0 / 1048576.0), 1.0);
-    o.lv = lv - (Pd - P);                // (the camera vector from the moved point: the rim, highlight and normal map's frame)
+        float3 P, Pd, E;
+        r2t_point(b, p, P, Pd, E);
+        precise float3 s = r2t_model(p[0].ex.x, r2_seg(p[0].ex.y), Pd) + E;
+        o.pos = float4(s.x * (1.0 / 8192.0), -s.y * (1.0 / 8192.0), max(s.z, 0.0) * (1.0 / 1048576.0), 1.0);
+        o.lv = lv - (Pd - P);            // (the camera vector from the moved point: the rim, highlight and normal map's frame)
     }
     if (tq2.x == 2.0) {                  // (debug: the patch's largest factor as a colour, lighting off)
         float m = max(f.e[0], max(f.e[1], f.e[2]));
@@ -234,3 +242,20 @@ R2O r2_ds_tess(R2TF f, float3 b : SV_DomainLocation, const OutputPatch<R2T, 3> p
     }
     return o;
 }
+
+#if R2_SHADOW
+// (the game-lit mask, gpu_reim.h reim_litmask: the lit entries drawn again from the camera, r2_vs_shadow's mapping) the
+// same moved surface, so the characters' smoothed silhouettes are in the mask too
+[domain("tri")]
+float4 r2_ds_tess_sh(R2TF f, float3 b : SV_DomainLocation, const OutputPatch<R2T, 3> p) : SV_Position {
+    float3 P, Pd, E;
+    r2t_point(b, p, P, Pd, E);
+    uint eb = p[0].ex.x;
+    float4 m0 = asfloat(fdata.Load4(eb)), m1 = asfloat(fdata.Load4(eb + 16u)), m2 = asfloat(fdata.Load4(eb + 32u)),
+           m3 = asfloat(fdata.Load4(eb + 48u));
+    float4 clip = m0 * Pd.x + m1 * Pd.y + m2 * Pd.z + m3;
+    float4 h = clip.x * sh_ipv[0] + clip.y * sh_ipv[1] + clip.z * sh_ipv[2] + clip.w * sh_ipv[3];
+    float3 wp = h.xyz / h.w;
+    return wp.x * sh_lm[0] + wp.y * sh_lm[1] + wp.z * sh_lm[2] + sh_lm[3];
+}
+#endif

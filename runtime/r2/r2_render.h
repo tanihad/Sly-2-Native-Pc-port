@@ -8,7 +8,7 @@
 
 /* (tex) how a material uses its texture (Enhanced textures, runtime/gpu/gpu_tex.h): CLAMP, TEX1, TEST, the GPU_R2D_* flags
  * and the pass (0 base, 1 highlight, 2 third) */
-typedef struct r2_tex_use { uint64_t clamp, tex1, test; uint32_t mflags, pass; } r2_tex_use;
+typedef struct r2_tex_use { uint64_t clamp, tex1, test; uint32_t mflags, pass, chr; } r2_tex_use;   /* (chars: chr = a skinned sub-batch's) */
 
 typedef struct {
     void* dev;                           /* ID3D11Device* */
