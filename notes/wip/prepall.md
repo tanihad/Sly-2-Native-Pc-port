@@ -1,4 +1,4 @@
-# wip: prepall - "Prepare all levels" in the Options menu
+﻿# wip: prepall - "Prepare all levels" in the Options menu
 
 **Goal**: one Options entry that builds every level's Reimagined AI textures ahead of time (no builds while playing),
 in the background, resumable, cancellable, with progress + estimates; cache key/format unchanged (x4plus-v3).

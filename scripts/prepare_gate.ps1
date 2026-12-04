@@ -1,4 +1,4 @@
-# (prepall) "Prepare all levels" in a real game run (notes/ai-textures.md "Prepare all levels"): the owner's settings
+﻿# (prepall) "Prepare all levels" in a real game run (notes/ai-textures.md "Prepare all levels"): the owner's settings
 # (2560 x 1440, render scale 100 %, MSAA 2x, thin outlines, modern filters, motion blur off, Look Reimagined, lighting and
 # textures enhanced, 165 fps), title -> Resume Game -> the ep2 hub (X at the safehouse), Sly walking with camera turns for
 # the whole run (textures keep coming), headless. -Mode off: as the player plays now; on: "Prepare all levels" started at
@@ -9,7 +9,7 @@
 # none failed, no crash. Exit 0 when they pass.
 #   scripts\prepare_gate.ps1 [-Mode both] [-Seed <cache dir>] [-Worlds 2,3,12,4,5,6,7] [-Sweep 40] [-Seconds 330] [-Skip 60]
 #                            [-Fps 165] [-Tag pg] [-Extra "K=V;..."] [-NoWait]
-# -Seed: the Reimagined cache to start from (a copy is used; default: an empty one). Waits (up to 40 min) until no other
+# -Seed: the Reimagined cache to start from (a copy is used; default: an empty one). Waits (up to 10 min) until no other
 # game runs on this PC unless -NoWait (timings shared with another game are not clean; the report names them).
 param([ValidateSet('off', 'on', 'both')][string]$Mode = 'both', [string]$Seed = '', [string]$Worlds = '2,3,12,4,5,6,7',
       [int]$Sweep = 40, [int]$Seconds = 330, [int]$Skip = 60, [string]$Fps = '165', [string]$Tag = 'pg', [string]$Extra = '',
@@ -28,7 +28,7 @@ for ($k = 0; $k -lt [math]::Ceiling($Seconds * 165 / 7700) + 1; $k++) { $pad += 
 $modes = if ($Mode -eq 'both') { @('off', 'on') } else { @($Mode) }
 $fail = 0
 foreach ($m in $modes) {
-    if (-not $NoWait) { for ($k = 0; $k -lt 80 -and @(Get-Process -Name 'sly2*' -ErrorAction SilentlyContinue).Count; $k++) { Start-Sleep -Seconds 30 } }
+    if (-not $NoWait) { for ($k = 0; $k -lt 20 -and @(Get-Process -Name 'sly2*' -ErrorAction SilentlyContinue).Count; $k++) { Start-Sleep -Seconds 30 } }
     $name = "$($Tag)_$m"
     $seedRun = Join-Path $wt "build\prepare\seed_$name"
     Remove-Item -Recurse -Force $seedRun -ErrorAction SilentlyContinue
