@@ -48,6 +48,11 @@ in the background, resumable, cancellable, with progress + estimates; cache key/
    crashes); shot fails on this loaded PC with main's exe too (black picture at pad frame 300): environmental.
 2. build\exp\measure.ps1 -Tag pg2 waits for the lock in the background (output build\exp\measure_pg2.txt; if it is
    gone, start it again: powershell -File build\exp\measure.ps1 -Mode both -Tag pg3); then fill the notes' numbers.
+   pg2 done (11:12-11:29, other agents' games ran during both runs: not clean): off GPU+present avg 16.00 p99 24.64
+   max 219.78, interval avg 17.96 p99 42.86 max 308.90; on (census 2 levels + 3rd started, 0 sources built: the game's
+   own new ep2 textures, 77, kept its queue busy) avg 11.78 p99 26.80 max 58.79, interval avg 12.93 p99 47.26 max 115.50.
+   pg3 (-Seconds 600, so sources get built after the game's own) queued in the background -> measure_pg3.txt.
+   A warm-up run without the lock (prepare_gate -SeedOut) was DENIED by the permission classifier: not retried.
 3. tex_pop_gate (timed: under the lock, warm seed = build\exp\owner_seed).
 4. Final notes / progress entry, checkpoint complete, report.
 
