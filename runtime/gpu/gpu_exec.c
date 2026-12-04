@@ -1270,7 +1270,8 @@ enum { R8P_R2BATCH = 1, R8P_LINEPIX = 2, R8P_SHADOW = 4, R8P_RESOLVE = 8, R8P_R2
        R8P_REIM = 1024 /* (reimagine) Reimagined lighting: PS2_GPU_AB_R8=1024 compares Faithful / Reimagined in one run */,
        R8P_REIMFIX = 2048 /* (reimagine) its stability fixes: PS2_GPU_AB_R8=2048 compares 0.1.1207 / fixed shadows in one run */,
        R8P_REIMX = 4096 /* (reimagine2) experiments: PS2_REIM_X=<mask> PS2_GPU_AB_R8=4096: those off in A, on in B */,
-       R8P_TEXBC = 8192 /* (tex-opt) PS2_TEX_BC7=2: the AI images' BC7 copies sampled in B phases (PS2_GPU_AB_R8=8192) */ };
+       R8P_TEXBC = 8192 /* (tex-opt) PS2_TEX_BC7=2: the AI images' BC7 copies sampled in B phases (PS2_GPU_AB_R8=8192) */,
+       R8P_HDR = 16384 /* (hdr) headless HDR measurements (PS2_HDR_HEADLESS): SDR in A phases, HDR in B (PS2_GPU_AB_R8=16384) */ };
 static int r8p_mask = -1;                /* PS2_R8P=<mask>: the features on (default all) */
 static int r8p_off_mask;                 /* (PS2_R8P_VERIFY: the original way's second run) */
 static int r8p_mask_has(int f) {         /* (the feature is enabled at all: PS2_R8P) */
@@ -1282,6 +1283,7 @@ static int r8p_on(int f) {
     if (!(r8p_mask & f) || (r8p_off_mask & f)) return 0;
     return !(PR.ab > 0 && !PR.ab_b && (PR.ab_r8 & f));
 }
+int gpu_hdr_ab_on(void) { return r8p_on(R8P_HDR); }   /* (hdr) gpu_hdr.h: the in-run A/B's phase for HDR */
 /* (r2-m5b) the current phase for EE-side features (r2_capture.c: the VU clipper's entries with PS2_GPU_AB_EE=1, when only
  * they follow the phases); -1: no A/B */
 extern volatile int gpu_ab_phase;      /* (defined in gpu_front.c: tools link the frontend alone) */

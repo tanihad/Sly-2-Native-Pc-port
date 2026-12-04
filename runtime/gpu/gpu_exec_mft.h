@@ -1,4 +1,4 @@
-﻿/* (r2-m8, R8) Modern frame targets ("MFT"): a modern gameplay frame drawn at any resolution with MSAA instead of the exact
+/* (r2-m8, R8) Modern frame targets ("MFT"): a modern gameplay frame drawn at any resolution with MSAA instead of the exact
  * path's integer sample grid (notes/modern-renderer.md "R8 as built"; shaders/mft.hlsl). Included once by gpu_exec.c
  * (it uses the executor's state and helpers); the frontend is unchanged - the render thread decides per frame.
  *
@@ -141,8 +141,11 @@ static void mft_target_free(int id) { if (id > 0 && id <= MAX_TARGETS) mft_surf_
 static void vf_release(void);            /* (r8-perf) */
 static void lm_release(void);
 static void light_release(void);    /* (light) gpu_light.h */
+static void hm_release(void);            /* (hdr) gpu_hdr_mft.h */
+static void hm_plan(const gpu_front_frame_data* fd, int phase0);
 static void mft_release(void) {
     light_release();
+    hm_release();
     vf_release();
     lm_release();
     for (int i = 0; i <= MAX_TARGETS; i++) mft_surf_free(&MT[i]);
@@ -1331,6 +1334,7 @@ static int mft_plan_ops(const gpu_front_frame_data* fd) {
             }
         }
     }
+    hm_plan(fd, phase0);                 /* (hdr) the HUD's segments (only while HDR is presented) */
     M.on = 1;
     M.phase = phase0;
     M.last_r2 = has_r2 ? 1 : nd ? 0 : M.last_r2;   /* (a PRESENT-only VBlank does not end gameplay: the rest of a game
@@ -1552,6 +1556,7 @@ static void vf_end(mtarget* c, mtarget* z, const char* what) {
 }
 
 #include "gpu_light.h"               /* (light) Enhanced lighting: the post pass at the resolve point */
+#include "gpu_hdr_mft.h"             /* (hdr) the HUD mask for HDR output */
 
 static void mft_r2_seg(const gpu_front_frame_data* fd, const gpu_fop_r2* o, int opt);
 static void mft_r2(const gpu_front_frame_data* fd, const gpu_fop_r2* o) {
@@ -1564,6 +1569,7 @@ static void mft_r2(const gpu_front_frame_data* fd, const gpu_fop_r2* o) {
     if (vf) vf_end(&MT[o->ct], &MT[o->zt], "R2 plan");
     if (M.mv_on && M.nr2 < 256) M.r2op[M.nr2++] = (const uint8_t*)o - fd->cmd;   /* (the motion-vector pass draws it again) */
     light_note(fd, o);                   /* (light) */
+    hm_note((int)o->ct);                 /* (hdr) */
 }
 
 static int mft_et_w;                     /* (tex) the segment's surface width (PS2_TEX_SPLIT) */
@@ -2033,6 +2039,7 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     mtarget* m = &MT[id];
     if (M.mv_view) mft_mv_view(id);
     int w = M.ow < m->pw ? M.ow : m->pw, h = M.oh < m->ph ? M.oh : m->ph;
+    if (HM.on || HM.nseg) { hm_present(id); unbind_all(); M.bound = 0; }   /* (hdr) the displayed picture's HUD mask */
     gpu_present_mft_picture(m->pic, w, h, (uint32_t)di->priv[15]);
     if (di->rb) gpu_present_readback((gpu_readback*)di->rb);
     gpu_rt.cur_vblank_ms = di->vblank_ms;
@@ -2263,6 +2270,7 @@ static int mft_op(const gpu_front_frame_data* fd, size_t pos, uint32_t slot, siz
                                                                     Enhanced lighting pass before the HUD) */
         M.phase = np;
     }
+    if (HM.nseg) hm_op(pos);             /* (hdr) the HUD's snapshot / mask points */
     switch (h->op) {
     case GPU_FOP_CLEAR: {
         const gpu_fop_clear* o = (const gpu_fop_clear*)h;

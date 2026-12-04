@@ -421,6 +421,8 @@ out:
     return P.sc != NULL;
 }
 
+#include "gpu_hdr.h"                     /* (hdr) HDR output */
+
 int gpu_present_init(void) {
     QueryPerformanceFrequency(&qpf);
     memset(&P, 0, sizeof P);
@@ -477,6 +479,7 @@ int gpu_present_init(void) {
     P.timer = CreateWaitableTimerExW(NULL, NULL, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     if (pace_log < 0) { const char* e = getenv("PS2_PACE_LOG"); pace_log = e ? atoi(e) : 0; }
     if (pace_headless < 0) { const char* e = getenv("PS2_PACE_HEADLESS"); pace_headless = e && atoi(e) > 0; }
+    hdr_init();                          /* (hdr) the display's HDR state (a thread of its own) */
     return 1;
 }
 
@@ -487,6 +490,7 @@ extern void overlay_d3d11_release(ID3D11Device* dev) __attribute__((weak));
 
 void gpu_present_release(void) {
     if (!gpu_rt.dev) return;
+    hdr_release();                       /* (hdr) */
     if (overlay_d3d11_release) overlay_d3d11_release(gpu_rt.dev);
     for (int i = 0; i < NTS; i++) {
         GPU_RELEASE(P.ts[i].dis); GPU_RELEASE(P.ts[i].t0); GPU_RELEASE(P.ts[i].t1);
@@ -771,6 +775,7 @@ void gpu_exec_picture(const void* payload) {
     P.cur_shift[0] = P.cur_shift[1] = 0.0f;
     P.cur_vblank = p->vblank;
     P.have = 1;
+    if (hdr_on()) hdr_picture_made(next, 0);   /* (hdr: no HUD mask - all at the paper white) */
 }
 
 /* ---- present ------------------------------------------------------------------------------------ */
@@ -857,7 +862,9 @@ static void resample_pass(ID3D11RenderTargetView* rtv, int vx, int vy, int vw, i
         ID3D11DeviceContext_Unmap(gpu_rt.ctx, (ID3D11Resource*)P.rcb, 0);
     }
     ID3D11DeviceContext_PSSetConstantBuffers(gpu_rt.ctx, 1, 1, &P.rcb);
-    fullscreen_pass(rtv, vx, vy, vw, vh, GPU_SH_ps_resample, src);
+    int ps = GPU_SH_ps_resample;
+    if (H.pass) ps = k->axis == 0 ? GPU_SH_ps_resample_h1 : H.pass == 2 ? GPU_SH_ps_resample_h2 : GPU_SH_ps_resample_h3;   /* (hdr) */
+    fullscreen_pass(rtv, vx, vy, vw, vh, ps, src);
 }
 
 /* The picture (cur_w x cur_h of a larger texture) into the viewport (x, y, lw, lh) of rtv: separable, the
@@ -898,6 +905,7 @@ static void present_resample(ID3D11RenderTargetView* rtv, int x, int y, int lw, 
     if (lw <= 0 || lh <= 0 || !P.cur_w || !P.cur_h) return;
     scaler = scaler_override(scaler);
     if (movie_source() && ensure_mid(lw, P.mov_h)) {   /* (pc-small) a movie: its own picture, 4:3, straight to the output */
+        if (H.pass) hdr_bind(0);         /* (hdr: movies at the paper white) */
         int mx, my, mw, mh;
         fit_aspect(lw, lh, 4, 3, &mx, &my, &mw, &mh);
         x += mx; y += my;
@@ -917,6 +925,10 @@ static void present_resample(ID3D11RenderTargetView* rtv, int x, int y, int lw, 
         return;
     }
     if (!ensure_mid(lw, P.cur_h)) {      /* (no intermediate: the M6 bilinear present) */
+        if (H.pass) {                    /* (hdr: SDR values into an HDR target would be wrong: nothing) */
+            if (!H.warned_mid++) gpu_log("hdr: no intermediate for the present: picture not shown");
+            return;
+        }
         D3D11_MAPPED_SUBRESOURCE m;
         if (SUCCEEDED(ID3D11DeviceContext_Map(gpu_rt.ctx, (ID3D11Resource*)P.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
             float* f = m.pData;
@@ -928,6 +940,7 @@ static void present_resample(ID3D11RenderTargetView* rtv, int x, int y, int lw, 
         fullscreen_pass(rtv, x, y, lw, lh, GPU_SH_ps_present, P.pict_srv[P.cur]);
         return;
     }
+    if (H.pass) hdr_bind(HE.scene && H.mask[P.cur] != NULL);   /* (hdr: a modern frame's 3D expanded, the rest at the paper white) */
     resample_consts k;
     memset(&k, 0, sizeof k);
     k.src_n = (float)P.cur_w; k.dst_n = (float)lw; k.shift = P.cur_shift[0]; k.ratio = (float)P.cur_w / (float)lw;
@@ -941,6 +954,43 @@ static void present_resample(ID3D11RenderTargetView* rtv, int x, int y, int lw, 
     k.other_n = (uint32_t)lw;
     k.origin[0] = (float)x; k.origin[1] = (float)y;
     resample_pass(rtv, x, y, lw, lh, P.mid_srv, &k);
+}
+
+/* (hdr) the picture + the overlay into out (the HDR back buffer or the headless HDR target): the resample passes in extended
+ * gamma; straight into out (the vertical pass encodes) or, while the overlay draws something (Options menu, frame counter,
+ * screenshot), into the composite, the overlay over it, then encoded into out. PS t1 / b2 as they were afterwards. */
+static void hdr_present_picture(ID3D11RenderTargetView* out, int aw, int ah, int scaler) {
+    int bw = P.bb_w, bh = P.bb_h;
+    int ov = overlay_d3d11_draw && (!overlay_d3d11_active || overlay_d3d11_active());
+    int comp = ov && hdr_comp(bw, bh);
+    ID3D11ShaderResourceView* t1 = NULL;
+    ID3D11Buffer* b2 = NULL;
+    ID3D11DeviceContext_PSGetShaderResources(gpu_rt.ctx, 1, 1, &t1);
+    ID3D11DeviceContext_PSGetConstantBuffers(gpu_rt.ctx, 2, 1, &b2);
+    ID3D11RenderTargetView* tgt = comp ? H.comp_rtv : out;
+    static const float black[4] = { 0, 0, 0, 1 };
+    ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, tgt, black);
+    H.pass = comp ? 3 : 2;
+    if (P.have) {
+        int x, y, lw, lh;
+        fit_aspect(bw, bh, aw, ah, &x, &y, &lw, &lh);
+        present_resample(tgt, x, y, lw, lh, scaler);
+    }
+    H.pass = 0;
+    if (comp) {
+        overlay_d3d11_draw(gpu_rt.dev, gpu_rt.ctx, H.comp_rtv, bw, bh);
+        hdr_bind(1);
+        ID3D11ShaderResourceView* none = NULL;
+        ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 1, 1, &none);
+        fullscreen_pass(out, 0, 0, bw, bh, GPU_SH_ps_hdr_encode, H.comp_srv);
+    } else if (ov) {
+        overlay_d3d11_draw(gpu_rt.dev, gpu_rt.ctx, out, bw, bh);   /* (no composite: drawn as SDR values - visible, too dark) */
+    }
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 1, 1, &t1);
+    ID3D11DeviceContext_PSSetConstantBuffers(gpu_rt.ctx, 2, 1, &b2);
+    GPU_RELEASE(t1);
+    GPU_RELEASE(b2);
+    H.presents++;
 }
 
 /* (pc-pacing) the display's refresh rate (exact rational of the active mode) for the monitor the window is on, Hz; 0 if
@@ -1113,12 +1163,16 @@ int gpu_present_menu(void) {
         double t = now_ms(), period = 1000.0 / sim_hz;
         if (t < sim_next) return 0;
         sim_next = sim_next + period > t ? sim_next + period : t + period;
+        ID3D11RenderTargetView* hout = H.active ? hdr_headless_rtv() : NULL;   /* (hdr) */
+        if (hout) hdr_present_picture(hout, P.last_aw ? P.last_aw : 4, P.last_ah ? P.last_ah : 3, P.last_scaler);
+        else {
         static const float black[4] = { 0, 0, 0, 1 };
         ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, P.rtv, black);
         int x, y, lw, lh;
         fit_aspect(P.bb_w, P.bb_h, P.last_aw ? P.last_aw : 4, P.last_ah ? P.last_ah : 3, &x, &y, &lw, &lh);
         present_resample(P.rtv, x, y, lw, lh, P.last_scaler);
         if (overlay_d3d11_draw) overlay_d3d11_draw(gpu_rt.dev, gpu_rt.ctx, P.rtv, P.bb_w, P.bb_h);
+        }
         ID3D11DeviceContext_Flush(gpu_rt.ctx);
         P.menu_presents++;
         return 1;
@@ -1128,12 +1182,15 @@ int gpu_present_menu(void) {
     if (gpu_rt.cfg.client_size) gpu_rt.cfg.client_size(&cw, &ch);
     if (cw != P.bb_w || ch != P.bb_h) return 0;  /* (a resize: the next game picture resizes the swap chain) */
     if (P.waitable && WaitForSingleObjectEx(P.waitable, 0, TRUE) != WAIT_OBJECT_0) return 0;   /* (no room yet) */
+    if (H.active) hdr_present_picture(P.rtv, P.last_aw ? P.last_aw : 4, P.last_ah ? P.last_ah : 3, P.last_scaler);   /* (hdr) */
+    else {
     static const float black[4] = { 0, 0, 0, 1 };
     ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, P.rtv, black);
     int x, y, lw, lh;
     fit_aspect(P.bb_w, P.bb_h, P.last_aw ? P.last_aw : 4, P.last_ah ? P.last_ah : 3, &x, &y, &lw, &lh);
     present_resample(P.rtv, x, y, lw, lh, P.last_scaler);
     if (overlay_d3d11_draw) overlay_d3d11_draw(gpu_rt.dev, gpu_rt.ctx, P.rtv, P.bb_w, P.bb_h);
+    }
     HRESULT hr = IDXGISwapChain1_Present(P.sc, 1, 0);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) gpu_rt.lost = 1;
     P.menu_ms = now_ms();
@@ -1196,6 +1253,7 @@ static void present_fit(int aw, int ah, int scaler) {
             }
             P.bb_w = cw;
             P.bb_h = ch;
+            hdr_resized();                       /* (hdr: the colour space again) */
             /* (pc-pacing) the window may be on another monitor now (fullscreen switch, moved): its refresh rate */
             double hz = gpu_window_refresh_hz(gpu_rt.cfg.hwnd);
             if (hz > 0 && frame_rate_note_display) frame_rate_note_display(hz);   /* (pc-fps) */
@@ -1281,6 +1339,13 @@ static void present_fit(int aw, int ah, int scaler) {
         if (w == WAIT_TIMEOUT) P.st.dropped = 1;   /* (presented anyway) */
     }
     if (tsi >= 0) { ID3D11DeviceContext_End(gpu_rt.ctx, (ID3D11Asynchronous*)P.ts[tsi].t1b); P.ts[tsi].pres = 1; }
+    /* (hdr) HDR presented (Windows HDR on for the window's display and [display] hdr on; headless: PS2_HDR_HEADLESS) */
+    ID3D11RenderTargetView* hout = (P.sc || P.off) && hdr_update() ? (P.sc ? P.rtv : hdr_headless_rtv()) : NULL;
+    if (!P.rtv) return;                          /* (hdr: a failed swap chain change left no back buffer) */
+    if (hout) {
+        hdr_present_picture(hout, aw, ah, scaler);
+        hdr_dump(hout, t0);
+    } else {
     static const float black[4] = { 0, 0, 0, 1 };
     ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, P.rtv, black);
     if (P.have) {
@@ -1293,6 +1358,7 @@ static void present_fit(int aw, int ah, int scaler) {
         static double first;
         if (!first) first = t0;
         present_dump(P.rtv, P.bb_w, P.bb_h, (t0 - first) / 1000.0);
+    }
     }
     if (tsi >= 0) ID3D11DeviceContext_End(gpu_rt.ctx, (ID3D11Asynchronous*)P.ts[tsi].t2);
     double call = now_ms();
@@ -1420,6 +1486,7 @@ void gpu_present_mft_picture(ID3D11Texture2D* tex, int w, int h, uint32_t vblank
     P.cur_shift[0] = P.cur_shift[1] = 0.0f;   /* (pixel centres on the PS2's: d3d = (gs + 0.5) * s) */
     P.cur_vblank = vblank;
     P.have = 1;
+    if (H.active || H.next_mask) hdr_picture_made(next, 1);   /* (hdr: the modern frame's HUD mask) */
 }
 
 /* (pc-smooth debugging) PS2_FB_DUMP=<vsync>:<n>[:...] + PS2_FB_DUMP_DIR: the displayed circuits' source targets at scale
@@ -1615,6 +1682,7 @@ void gpu_present_compose(const gpu_compose_in* in) {
     P.cur_w = W;
     P.cur_h = H;
     P.have = 1;
+    if (hdr_on()) hdr_picture_made(next, 0);   /* (hdr: no HUD mask - all at the paper white) */
 }
 
 void gpu_present_readback(gpu_readback* rb) { gpu_exec_readback(&rb); }
