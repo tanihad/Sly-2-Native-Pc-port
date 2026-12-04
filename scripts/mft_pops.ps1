@@ -8,12 +8,14 @@
 # Output: one line "mftpops: PASS|FAIL pops N; <the last PS2_R2_STATS mft line>", the pops' "mft: pop:" lines, and the
 # run log at build\warp\mftpops_<Name>\run.log (deleted on PASS unless -Keep).
 param([Parameter(Mandatory = $true)][string]$Name, [int]$Episode = 1, [string]$Job = "", [switch]$Direct, [switch]$Play,
-      [int]$At = 4800, [string]$Pad = "", [int]$Secs = 40, [switch]$Keep, [string]$Exe = "")
+      [int]$At = 4800, [string]$Pad = "", [int]$Secs = 40, [switch]$Keep, [string]$Exe = "", [string]$Look = "")
 $root = Split-Path $PSScriptRoot -Parent
 $set = @{ PS2_R2 = 'hybrid'; PS2_MFT = '1'; PS2_MFT_MSAA = '4'; PS2_GS_PRESENT_SIZE = '2560x1440'; PS2_FRAME_RATE = '120';
           PS2_R2_STATS = '1'; PS2_MFT_LOG = '1'; PS2_GS_SCALE = $null }
 $wdir = Join-Path $root "build\warp\mftpops_$Name"
 New-Item -ItemType Directory -Force $wdir | Out-Null
+Remove-Item (Join-Path $wdir 'sly2.ini') -ErrorAction SilentlyContinue
+if ($Look) { [IO.File]::WriteAllText((Join-Path $wdir 'sly2.ini'), "[graphics]`r`nlook = $Look`r`n") }   # (hudhd) the run's look
 $bq = Join-Path $wdir 'badq.txt'
 Remove-Item $bq -ErrorAction SilentlyContinue
 $set.PS2_GF_BIGTRI = '100000'; $set.PS2_GF_BIGTRI_FROM = "$At"; $set.PS2_GF_BIGTRI_FILE = $bq   # (only 'badq' lines)

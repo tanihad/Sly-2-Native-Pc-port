@@ -1816,6 +1816,49 @@ static void big_tri_log(const gs_env_view* ev, int type, const gs_vtx* const* vs
     fputc('\n', f);
 }
 
+/* (hudhd, diagnostics) PS2_HUDHD_LOG=1: one line per new kind of 2D primitive (inside HUD_BEGIN / HUD_END): class,
+ * texture, filter, size on screen against texels covered */
+static void hudhd_log(const gs_env_view* ev, int cls, const gs_sprite* sp, const gs_vtx* const* vs, int nv, int x0, int y0,
+                      int x1, int y1) {
+    static int on = -1, lines;
+    static uint64_t seen[2048];
+    if (on < 0) { const char* e = getenv("PS2_HUDHD_LOG"); on = e && *e && *e != '0'; }
+    if (!on) return;
+    static uint64_t nall, nhud;
+    nall++;
+    nhud += (ev->hud & GS_ENV_HUD_ON) != 0;
+    if ((nall & 0x3FFFF) == 0) { fprintf(stderr, "[hudhd] %llu primitives, %llu hinted\n", (unsigned long long)nall, (unsigned long long)nhud); fflush(stderr); }
+    if (!(ev->hud & GS_ENV_HUD_ON) || lines >= 600) return;
+    const gs_prim* P = ev->P;
+    uint64_t tex0 = ev->reg[R_TEX0_1 + ev->ctx], fr = ev->reg[R_FRAME_1 + ev->ctx];
+    int w = x1 - x0 + 1, h = y1 - y0 + 1;
+    double tu = 0, tv = 0;
+    if (P->tme && cls == GPU_PC_SPRITE) { tu = (sp->U1 - sp->U0) / 16.0; tv = (sp->V1 - sp->V0) / 16.0; }
+    else if (P->tme && P->fst) {
+        int umin = 1 << 30, umax = -(1 << 30), vmin = 1 << 30, vmax = -(1 << 30);
+        for (int i = 0; i < nv; i++) {
+            if (vs[i]->u < umin) umin = vs[i]->u; if (vs[i]->u > umax) umax = vs[i]->u;
+            if (vs[i]->v < vmin) vmin = vs[i]->v; if (vs[i]->v > vmax) vmax = vs[i]->v;
+        }
+        tu = (umax - umin) / 16.0; tv = (vmax - vmin) / 16.0;
+    }
+    int ru = w > 0 && tu > 0 ? (int)(tu * 4.0 / w + 0.5) : -1;      /* texels per pixel x 4 */
+    uint64_t key = (uint64_t)cls | (uint64_t)P->tme << 2 | (uint64_t)P->fst << 3 | (uint64_t)P->mmag << 4 |
+                   (uint64_t)P->mmin << 5 | ((tex0 >> 20) & 0x3F) << 8 | ((tex0 >> 26) & 0xFF) << 14 | (uint64_t)(ru & 0xFF) << 22 |
+                   ((fr >> 24) & 0x3F) << 30 | (fr & 0x1FF) << 36 | (uint64_t)(ev->hud & 0xF) << 45 | (uint64_t)((fr >> 32) == 0xFFFF00FFull) << 49;
+    uint32_t hsh = (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 53);
+    for (uint32_t i = 0; i < 2048; i++) {
+        uint32_t j = (hsh + i) & 2047;
+        if (seen[j] == key + 1) return;
+        if (!seen[j]) { seen[j] = key + 1; break; }
+    }
+    lines++;
+    fprintf(stderr, "[hudhd] cls %d tme %d fst %d mag %d min %d tpsm %02X tw %d th %d fbp %03X fpsm %02X fbmsk %08X hud %X | %dx%d at %d,%d texels %.1fx%.1f\n",
+            cls, P->tme, P->fst, P->mmag, P->mmin, (int)((tex0 >> 20) & 0x3F), 1 << ((tex0 >> 26) & 15), 1 << ((tex0 >> 30) & 15),
+            (int)(fr & 0x1FF), (int)((fr >> 24) & 0x3F), (unsigned)(fr >> 32), (unsigned)ev->hud, w, h, x0, y0, tu, tv);
+    fflush(stderr);
+}
+
 static void fr_prim(const gs_env_view* ev, int type, const gs_vtx* a, const gs_vtx* b, const gs_vtx* c) {
     /* time every 16th primitive (rdtsc costs about as much as a cheap primitive) */
     int timed = (gf.kicks & 15) == 0;
@@ -1910,6 +1953,7 @@ static void fr_prim(const gs_env_view* ev, int type, const gs_vtx* a, const gs_v
     }
     }
     gf.cls[cls]++;
+    hudhd_log(ev, cls, &sp, vs, nv, x0, y0, x1, y1);
 
     PROF_MARK(1);
     /* ---- per-primitive inputs: alpha range, Z range ---- */

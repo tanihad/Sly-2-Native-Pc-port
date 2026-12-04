@@ -2761,3 +2761,59 @@ same thread / frontend thread; m9_exact):
   (PS2_GPU_RING_PREFETCH=<bytes>, 0 off). Benchmarks: PS2_GPU_FTHREAD_HOLD=1 + PS2_GPU_FTHREAD_RING_MB=<power of 2> (the
   frontend thread starts when the producer drains, over a stream all in memory), gs_replay GS_REPLAY_CFLAGS (e.g.
   -fno-inline for function-level profiles), GPU_FRONT_PROF now also times state_update and the CLUT slot lookups.
+
+## Sharp HUD and menus (next/hudhd, 2026-12-04)
+
+Owner request: the 2D layer (HUD, menus, fonts, title text) crisp at the output resolution (2560x1440), not low-res
+stretched. What the 2D actually is (PS2_HUDHD_LOG=1 census of the HUD-hinted primitives, gpu_front.c `hudhd_log`):
+the gameplay HUD (health blob and Sly's head, meters, L3 coin / bottle counters, Binocucom frame) and the pause menu are
+**vector art** - untextured triangles and line pixels; text is the game's vector font (stencil triangles + a cover pass).
+Textured 2D is rare (the title logo: a 256x128 T8 texture on STQ triangles, bilinear; flat sprites). The vector art is
+resolution-independent on the integer grid and in a modern frame's phase B, so the low-res look had other causes:
+
+1. **Modern frames were shown from the grid** (the main cause, all looks with Modern rendering). `mft_present`'s fallback
+   (the displayed target's twin not holding the picture, e.g. the first modern frame shows a buffer the grid drew)
+   materialized *every* twin to the grid - including the back buffer this frame had just drawn at the output resolution.
+   The next VBlank shows that buffer, finds it on the grid, falls back again: a cycle that never ended (PS2_HUDHD_LOG=1:
+   "MFT frame shows the grid ... truth 0" on every frame; the mft stats' "to grid ... all N" grew ~1.7 per modern frame).
+   So the HUD drawn at 2560x1440 in phase B was shrunk into the integer grid (3x / 4x samples of the 512-wide picture,
+   bilinear) and enlarged again by the presenter, and the 3D's MSAA picture was likewise replaced by the grid's. Fix:
+   the fallback materializes only the displayed targets (`o->src[0..1]`); from the second modern frame on every picture
+   is the twin's own ("to grid 0", "MFT picture 2560x1440 ... shown"). PS2_HUDHD_PRESENT=0: the old way.
+2. **Stair-stepped 2D edges**: phase B draws one sample per output pixel, no anti-aliasing (the PS2's TV blur hid it).
+   `ps_mft_hudaa` (mft.hlsl; gpu_exec_mft.h `hd_note_draw` / `hd_aa`): at a frame's first HUD draw in phase B the
+   target's picture (the resolved, lit 3D) is copied into a slot (one per display target - the game draws one buffer
+   while the other is shown); at that target's PRESENT, FXAA 3.11 (quality, edge threshold 0.125 / 0.0312, subpixel 0.5)
+   runs where the 2D added an edge (in the 3x3 something changed and the luma range rose by > 0.03 over the 3D's); every
+   other pixel is copied unchanged (a whole-screen fade lowers the range: untouched). The presenter shows the result; the
+   target keeps its own picture (the game may read it). A slot is dropped when its target gets 3D again (phase A draw / R2)
+   or a post pass (motion blur) changes it after the copy, and on grid frames. PS2_HUDHD_AA=0: off alone.
+3. **Single-rate 2D sprites and soft textured 2D**: gs.hlsl `DF_HUDHD` (draw flag 8, gpu_exec.c `build_constants`) for
+   primitives with the HUD hint (StateRec `hud`): sprites take U / V at the sample's own position (grid samples != 0;
+   MFT phase B through `g_hsub`) instead of the native pixel's, coverage unchanged; bilinear vram textures read through
+   `tex_hd`, a Catmull-Rom 4x4 clamped to the central 2x2 (no ringing), nearest reads stay nearest. Grid sample 0 stays
+   exact, so the corpus gates (pictures from sample 0) and m9_exact are unchanged. PS2_HUDHD_DBG=1 paints what these
+   rules read magenta.
+
+Looks: Faithful and Reimagined (gfx.c `gpu_hudhd_config`: on unless look = Retro). Retro uses the reference renderer
+(no modern frames) and keeps the original 2D. Switches: PS2_HUDHD=0 (everything above off, the old way, incl. the
+present fallback), PS2_HUDHD_AA=0, PS2_HUDHD_PRESENT=0. Grid frames (menus without 3D, loading, Binocucom) keep the grid
+at 100% render scale (4x at 1440p: 2560 x 1792 samples, shrunk to 1440 rows): their 2D is drawn above the output's
+resolution, not anti-aliased horizontally.
+
+Tools: scripts\hud_shots.ps1 (owner's settings at a warp scenario; mft_<vblank>.png = PS2_HUDHD_SHOT, a modern frame's
+picture as presented; -Grid = frame dumps), PS2_HUDHD_LOG=1 (census, present path, twins sent to the grid and why).
+Frame-dump read-back slots now hold an output-size picture (gpu_hw.c dump_slot: 4096x2304 at least; at a governor 1x
+the 1 M-pixel slots could not take a 2560x1440 modern picture). Trap: a weak declaration of debug_write_png resolved to
+NULL in the game's link (gpu_present.c PS2_PRESENT_DUMP writes nothing for that reason; not changed there).
+
+Results (owner's settings: 2560x1440, render scale 100 %, MSAA 2x, thin outlines, modern filters, Reimagined, Enhanced
+lighting / textures, 165 fps; ep3 hub with the L3 counters up; the GPU shared with other jobs' games, so absolute ms are
+high): in-run A/B (PS2_GPU_AB=120, PS2_GPU_AB_R8=32768 after the hdr merge; A = all hudhd rules off, B = on), 6000 frames: GPU per frame
+A 31.08 ms / B 29.88 ms (B - A -1.21 ms: the fallback's per-frame grid conversions are gone, the AA pass and copy cost less
+than that), GPU+present p99 A 49.44 / B 49.06 ms. Separate runs (base 51d47d9 vs this branch, very noisy): median GPU
+26.4 / 23.1 ms (round 1). Gates: run_tests 16/16; 28 unit suites; gpu_diff_all 28/28; m9_exact S1+S3 -Game all identical
+(base = main's gs_replay: the corpus has no textured or sprite HUD-hinted primitive and grid sample 0 is unchanged);
+r2_sweep ep1 / ep3 / m2_boardroom x tfo, tfb, mf Faithful 9/9, Reimagined 9/9 (r2_sweep / mft_pops -Look); mf: "to grid
+... all 4" per run (before: ~1.7 full conversions per modern frame); reim_stability_gate warm PASS (orbit 0.948x, trees
+1.023x), -Cold PASS (1.008x / 1.032x); gfx_stress_gate -Cold PASS (1883 changes, 0 crashes).
