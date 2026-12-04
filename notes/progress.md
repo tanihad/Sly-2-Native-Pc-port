@@ -2,6 +2,16 @@
 
 ## Resume here (read first in a new session)
 
+**2026-12-04: next/prepall (worktree sly2-worktrees\prepall) - "Prepare all levels" in Options > Graphics (Look =
+Reimagined).** The game starts a hidden, below-normal-priority copy of itself (the census) that loads every level from the
+title (no save needed), looks around, writes each level's texture list and the source texels of every texture not yet
+in the cache; the player's game builds them with its own net within the usual per-frame budget, after its own textures.
+Resumable (state with the cache), Stop / Start in the menu, time + disk estimate (~40 min, ~170 MB), "All levels
+prepared" notice. Cache key / format unchanged. Details, numbers: notes/ai-textures.md "Prepare all levels". Gates:
+run_tests 16/16, unit suites (menu 463 incl. the new row) pass but shot (fails on the loaded PC with main's exe too),
+m9_exact S1+S3 -Game 57/57 identical, gpu_diff_all 28/28, gfx_stress -Cold PASS. Frame times only measured on a PC
+shared with other agents' game runs (not clean); tex_pop_gate not run (GPU lock not obtained in time). Not merged.
+
 **2026-12-03: owner's decisions on 0.1.1307 and the queue.** Faithful stays as is (no PS2_LIGHT_SOFT_STABLE). Static-world
 shadows (walls/roofs/trees) become part of Reimagined by default, not a menu option; characters darken in world shadows
 but only mildly (visibility: much of the game is dark). Job: next/charshadow (worktree sly2-worktrees\charshadow, from
