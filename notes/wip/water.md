@@ -53,6 +53,10 @@ switch; temporally stable; <= +0.4 ms GPU in a water scene on the owner's settin
   ep2 hub (no visible water; hidden shared water props still drawn) B reim-water 0.063 ms; m2 cost run never reached the
   pool (165 fps + slow machine: START at VBlank 5787, +9000 not reached) - redo with +4000 / FROM 0.
 
+- reim_stability_gate -Cold PASS (orbit 0.984x, trees 1.043x). gfx_stress_gate -Cold FAIL on time only: 167 changes in 2
+  runs, 0 crashes, run 2 stopped early (slow shared machine, 300 s): queued again with -Seconds 900 (timed2.ps1, log
+  build\water\timed2.log) together with the m2 cost run.
+
 ## In progress
 - Waiting for the GPU lock: cost (build\water\tools\wcost.ps1, m2 pool + ep2 hub), reim_stability_gate warm + -Cold,
   gfx_stress_gate -Cold, reim_shadow_gate -Runs 3. Running unattended: build\water\tools\timed.ps1 (waits for the lock, runs all six, frees it; log build\water\timed.log).
