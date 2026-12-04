@@ -801,10 +801,13 @@ float4 ps_reim_comp(float4 pos : SV_Position) : SV_Target {
             // darkens by at most r_v3c.y, softly with the shadow's own edge: a large part of the game is dark already and Sly
             // must stay easy to see. Its steady half relight stays (no N.L from the depth: that flickered over a running
             // character), so the shadow alone sets how much darker it gets
-            lit = lerp(smoothstep(0.0, 0.7, nl) * vis, 0.5, gw);
-            dark = lerp(saturate(nl * 4.0), r_v3c.y / max(r_key.w, 1e-3), gw) * (1.0 - vis);
+            // (the mask's weight doubled: its blur reaches into thin limbs and the feet - half-masked pixels there took the
+            //  world's full shadow and lost the lift: up to a third darker instead of the cap)
+            float gc = saturate(gw * 2.0);
+            lit = lerp(smoothstep(0.0, 0.7, nl) * vis, 0.5, gc);
+            dark = lerp(saturate(nl * 4.0), r_v3c.y / max(r_key.w, 1e-3), gc) * (1.0 - vis);
         }
-        dark *=1.0 - 0.6 * smoothstep(0.25, 0.65, l_luma(c));   // (a lamp-lit spot keeps its own light: no mud under a canopy by the fire)
+        dark *= 1.0 - 0.6 * smoothstep(0.25, 0.65, l_luma(c));   // (a lamp-lit spot keeps its own light: no mud under a canopy by the fire)
         if (r_v3b.x > 0.0 && r_v3.x > 0.0) {
             // (3) ONE shadow per pixel: where the game's own shadow (its volumes, cast from this same light) already darkened
             // the pixel by gf, the key light's shadow only darkens further where it is darker than that - min(game, ours),
