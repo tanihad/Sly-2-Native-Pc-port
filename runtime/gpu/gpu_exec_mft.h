@@ -211,7 +211,7 @@ static int mft_surf(int id) {
     if (m->ms && m->w == w && m->h == h && m->n == M.n && m->pw == pw && m->ph == ph && m->depth == t->depth &&
         m->sx == M.rsx && m->sy == M.rsy && m->psx == M.osx && m->psy == M.osy)
         return 1;
-    if (getenv("PS2_HUDHD_LOG")) {       /* (hudhd, diagnostics) */
+    if (hudhd_log_on()) {       /* (hudhd, diagnostics) */
         static int nlog;
         if (nlog++ < 40) gpu_log("hudhd: twin %d recreated: %dx%d (was %dx%d) pic %dx%d (was %dx%d) n %d (was %d) truth %d", id, w, h,
                                  m->w, m->h, pw, ph, m->pw, m->ph, M.n, m->n, m->truth);
@@ -489,7 +489,7 @@ static int mft_materialize_r(int id, const int* nr) {
     xtarget* t = tgt((uint32_t)id);
     if (!m->ms || m->truth == MT_GRID) return 1;
     if (!t) { m->truth = MT_GRID; return 0; }
-    if (getenv("PS2_HUDHD_LOG")) {       /* (hudhd, diagnostics) */
+    if (hudhd_log_on()) {       /* (hudhd, diagnostics) */
         static int nlog;
         if (nlog++ < 60 && X.fd)
             gpu_log("hudhd: v%u target %d (truth %d) to the grid%s at op @%u kind %u", X.fd->vblank, id, m->truth, nr ? " (rect)" : "",
@@ -2135,7 +2135,7 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     int circ, x0, y0, lw, lh;
     int id = gpu_present_mft_layout(&in, &circ, &x0, &y0, &lw, &lh) ? o->src[circ] : 0;
     if (!id || !MT[id].ms || MT[id].truth == MT_GRID) {   /* (a picture of the grid, e.g. the first modern frame's) */
-        if ((di->rb || fd->vblank % 120 == 0) && getenv("PS2_HUDHD_LOG"))
+        if ((di->rb || fd->vblank % 120 == 0) && hudhd_log_on())
             gpu_log("hudhd: v%u MFT frame shows the grid (id %d src %u/%u ms %d truth %d)", fd->vblank, id, o->src[0], o->src[1],
                     id ? MT[id].ms != NULL : -1, id ? MT[id].truth : -1);
         /* (hudhd) only the displayed targets go back to the grid: materializing every twin here also sent the target this
@@ -2158,10 +2158,10 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     if (M.mv_view) mft_mv_view(id);
     int w = M.ow < m->pw ? M.ow : m->pw, h = M.oh < m->ph ? M.oh : m->ph;
     ID3D11Texture2D* aa = hd_aa(id, w, h);   /* (hudhd) the 2D's edges anti-aliased */
-    if (fd->vblank % 120 == 0 && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u MFT picture %dx%d of target %d shown%s", fd->vblank, w, h, id, aa ? " (2D anti-aliased)" : "");
+    if (fd->vblank % 120 == 0 && hudhd_log_on()) gpu_log("hudhd: v%u MFT picture %dx%d of target %d shown%s", fd->vblank, w, h, id, aa ? " (2D anti-aliased)" : "");
     gpu_present_mft_picture(aa ? aa : m->pic, w, h, (uint32_t)di->priv[15]);
     hudhd_shot(aa ? aa : m->pic, w, h, fd->vblank);
-    if (di->rb && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u MFT picture %dx%d read back", fd->vblank, w, h);
+    if (di->rb && hudhd_log_on()) gpu_log("hudhd: v%u MFT picture %dx%d read back", fd->vblank, w, h);
     if (di->rb) gpu_present_readback((gpu_readback*)di->rb);
     gpu_rt.cur_vblank_ms = di->vblank_ms;
     gpu_rt.cur_behind = atomic_load(&inflight) > 1 + gpu_present_pace_frames();
@@ -2546,7 +2546,7 @@ static int mft_frame_begin(const gpu_front_frame_data* fd) {
         lm_plan(fd);                     /* (r8-perf) */
     } else {
         for (int i = 0; i < HD_SLOTS; i++) HD.valid[i] = 0;   /* (hudhd: the grid draws the targets now) */
-        if (fd->vblank % 30 == 0 && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u grid frame (%s)", fd->vblank, mw_names[M.why_last]);
+        if (fd->vblank % 30 == 0 && hudhd_log_on()) gpu_log("hudhd: v%u grid frame (%s)", fd->vblank, mw_names[M.why_last]);
         if (!M.grid_run) { M.grid_v0 = fd->vblank; M.grid_why0 = M.why_last; }
         if (M.why_last == MW_OFF) M.grid_off = 1;
         M.grid_run++;

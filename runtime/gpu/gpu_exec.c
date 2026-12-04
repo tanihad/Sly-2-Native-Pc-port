@@ -749,6 +749,11 @@ _Static_assert(sizeof(draw_consts) == DRAW_CB_BYTES, "per-draw constants are one
  * look); PS2_HUDHD=0|1 wins (A/B) */
 static volatile LONG hudhd_cfg = 1;
 void gpu_hudhd_config(int on) { InterlockedExchange(&hudhd_cfg, on ? 1 : 0); }
+static int hudhd_log_on(void) {   /* (hudhd) PS2_HUDHD_LOG=1: diagnostics (present path, twins sent to the grid) */
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("PS2_HUDHD_LOG"); on = e && *e && *e != '0'; }
+    return on;
+}
 static int r8p_on(int f);
 #define R8P_HUDHD_BIT 16384              /* (in-run A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=16384 - off in A phases, on in B) */
 static int hudhd_on(void) {
@@ -3577,7 +3582,7 @@ static void readmem_fn(void* arg) {
     unbind_all();
     {
         static int nlog;
-        if (getenv("PS2_HUDHD_LOG") && nlog++ < 20) gpu_log("hudhd: memory read-back of %d entries (the twins back to the grid)", a->n);
+        if (hudhd_log_on() && nlog++ < 20) gpu_log("hudhd: memory read-back of %d entries (the twins back to the grid)", a->n);
     }
     mft_materialize_all();               /* (r2-m8: the modern frames' content back into the grid targets first) */
     for (int i = 1; i <= MAX_TARGETS; i++) ensure_zp_all(tgt((uint32_t)i));   /* (mixed frames: DSV-newer depth) */

@@ -2806,3 +2806,14 @@ picture as presented; -Grid = frame dumps), PS2_HUDHD_LOG=1 (census, present pat
 Frame-dump read-back slots now hold an output-size picture (gpu_hw.c dump_slot: 4096x2304 at least; at a governor 1x
 the 1 M-pixel slots could not take a 2560x1440 modern picture). Trap: a weak declaration of debug_write_png resolved to
 NULL in the game's link (gpu_present.c PS2_PRESENT_DUMP writes nothing for that reason; not changed there).
+
+Results (owner's settings: 2560x1440, render scale 100 %, MSAA 2x, thin outlines, modern filters, Reimagined, Enhanced
+lighting / textures, 165 fps; ep3 hub with the L3 counters up; the GPU shared with other jobs' games, so absolute ms are
+high): in-run A/B (PS2_GPU_AB=120, PS2_GPU_AB_R8=16384; A = all hudhd rules off, B = on), 6000 frames: GPU per frame
+A 31.08 ms / B 29.88 ms (B - A -1.21 ms: the fallback's per-frame grid conversions are gone, the AA pass and copy cost less
+than that), GPU+present p99 A 49.44 / B 49.06 ms. Separate runs (base 51d47d9 vs this branch, very noisy): median GPU
+26.4 / 23.1 ms (round 1). Gates: run_tests 16/16; 28 unit suites; gpu_diff_all 28/28; m9_exact S1+S3 -Game all identical
+(base = main's gs_replay: the corpus has no textured or sprite HUD-hinted primitive and grid sample 0 is unchanged);
+r2_sweep ep1 / ep3 / m2_boardroom x tfo, tfb, mf Faithful 9/9, Reimagined 9/9 (r2_sweep / mft_pops -Look); mf: "to grid
+... all 4" per run (before: ~1.7 full conversions per modern frame); reim_stability_gate warm PASS (orbit 0.948x, trees
+1.023x), -Cold PASS (1.008x / 1.032x); gfx_stress_gate -Cold PASS (1883 changes, 0 crashes).

@@ -213,6 +213,10 @@ swapchain|shader` (that step fails: the software renderer runs), `PS2_GPU_FL=11_
 scale), `PS2_GS_SCALER=auto|lanczos|catmull-rom|box|bilinear|point`, `PS2_GS_THIN_WIDTH=<samples>` (thin outlines).
 Widescreen (M10): `PS2_GS_ASPECT=W:H` - the aspect the GPU renderer widens its displayed buffers for (default: the
 game's display aspect, per picture; e.g. `4:3` keeps N x N samples at 16:9, the M7 behaviour).
+Sharp HUD and menus (hudhd, notes/d3d11-renderer.md "Sharp HUD and menus"; on in Faithful and Reimagined, off in Retro):
+`PS2_HUDHD=0|1` (all of it), `PS2_HUDHD_AA=0` (the 2D edge anti-aliasing alone), `PS2_HUDHD_PRESENT=0` (modern frames shown
+through the grid again, the old fallback), `PS2_HUDHD_DBG=1` (what the 2D texture rules read is magenta), `PS2_HUDHD_LOG=1`,
+`PS2_HUDHD_SHOT=<dir>:<from>:<n>:<every>` (modern pictures as PNG); in-run A/B `PS2_GPU_AB=<frames> PS2_GPU_AB_R8=16384`.
 
 Writing: the game changes only the keys it remembers (`settings_set` -> `settings_update_text`, a
 pure function): the key's line is rewritten in place (a comment after the value is kept), a missing
