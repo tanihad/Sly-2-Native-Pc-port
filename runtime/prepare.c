@@ -477,10 +477,13 @@ static void manager_tick(void) {
     progress_read(&M.pg);
     int census_done = M.pg.ndone >= nworlds;
     AcquireSRWLockExclusive(&M.lock);
+    /* the builds need the Reimagined textures on in this game; the census does not (its own settings): a Look switch
+     * pauses the builds only, the census goes on (no process restarted on every switch) */
     int act = M.wanted == 1 && reimagined_on();
-    if (act != M.active) fprintf(stderr, "[prepare] %s\n", act ? "preparing" : "not preparing");
+    if (act != M.active) fprintf(stderr, "[prepare] %s\n", act ? "building" : M.wanted == 1 ? "builds paused (the Reimagined textures are off)" : "not preparing");
     M.active = act;
     if (gpu_prep_build) gpu_prep_build(act);
+    int cen = M.wanted == 1 && ps2_gpu_started && ps2_gpu_started();
     if (M.child && WaitForSingleObject(M.child, 0) == WAIT_OBJECT_0) {   /* (the census ended by itself) */
         DWORD code = 1;
         GetExitCodeProcess(M.child, &code);
@@ -492,23 +495,23 @@ static void manager_tick(void) {
             M.next_try = now + 10000;
             fprintf(stderr, "[prepare] the census stopped (exit code 0x%lX)%s\n", (unsigned long)code,
                     M.restarts > 5 ? ": not started again (Start in the menu tries again)" : ": starting it again");
-            if (M.restarts > 5) { M.wanted = 0; act = M.active = 0; state_write("off"); if (gpu_prep_build) gpu_prep_build(0); }
+            if (M.restarts > 5) { M.wanted = 0; act = M.active = cen = 0; state_write("off"); if (gpu_prep_build) gpu_prep_build(0); }
         }
     }
-    if (act && free_mb() < 512.0) {      /* (the disk filled up meanwhile: stopped, what is done is kept) */
+    if (cen && free_mb() < 512.0) {      /* (the disk filled up meanwhile: stopped, what is done is kept) */
         fprintf(stderr, "[prepare] less than 512 MB of free disk space: stopped\n");
-        M.wanted = 0; act = M.active = 0;
+        M.wanted = 0; act = M.active = cen = 0;
         state_write("off");
         if (gpu_prep_build) gpu_prep_build(0);
     }
-    if (act && !census_done && !M.child && M.restarts <= 5 && now >= M.next_try) {
+    if (cen && !census_done && !M.child && M.restarts <= 5 && now >= M.next_try) {
         const char* e = getenv("PS2_PREPARE_DELAY");
         double delay = e && *e ? atof(e) : 20.0;
         if (now - M.t_start >= (ULONGLONG)(delay * 1000.0) && !M.st.disk_low) {
             if (!spawn_census()) { M.restarts++; M.next_try = now + 30000; }
         }
     }
-    if (!act && M.child) end_census(M.wanted == 1 ? "the Reimagined textures are off" : "stopped");
+    if (!cen && M.child) end_census("stopped");
     int lw = -1, built = 0;
     if (gpu_prep_build_stats) gpu_prep_build_stats(&lw, &built);
     (void)lw;
