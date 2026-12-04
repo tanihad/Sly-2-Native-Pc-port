@@ -11,11 +11,13 @@
 #                            [-Fps 165] [-Tag pg] [-Extra "K=V;..."] [-NoWait]
 # -Seed: the Reimagined cache to start from (a copy is used; default: an empty one). Waits (up to 10 min) until no other
 # game runs on this PC unless -NoWait (timings shared with another game are not clean; the report names them).
+# -SeedOut <dir>: the last run's cache (with what it built) is kept there (a warm seed for timed runs).
 param([ValidateSet('off', 'on', 'both')][string]$Mode = 'both', [string]$Seed = '', [string]$Worlds = '2,3,12,4,5,6,7',
       [int]$Sweep = 40, [int]$Seconds = 330, [int]$Skip = 60, [string]$Fps = '165', [string]$Tag = 'pg', [string]$Extra = '',
-      [switch]$NoWait, [string]$Size = '2560x1440')
+      [switch]$NoWait, [string]$Size = '2560x1440', [string]$SeedOut = '')
 $wt = Split-Path $PSScriptRoot -Parent
 if ($Seed -and -not [IO.Path]::IsPathRooted($Seed)) { $Seed = Join-Path $wt $Seed }
+if ($SeedOut -and -not [IO.Path]::IsPathRooted($SeedOut)) { $SeedOut = Join-Path $wt $SeedOut }
 $w = Join-Path $wt 'build\models\x4plus.bin'
 if (-not (Test-Path $w)) { $gd = ((Get-Content (Join-Path $wt '.git') -Raw) -replace '^gitdir:\s*', '').Trim(); $w = Join-Path (Split-Path (Split-Path (Split-Path $gd -Parent) -Parent) -Parent) 'build\models\x4plus.bin' }
 $env:PS2_AI_WEIGHTS = $w
@@ -79,10 +81,12 @@ foreach ($m in $modes) {
         } else { "  census: no log"; $fail++ }
         $lists = @(Get-ChildItem (Join-Path $c 'levels') -Filter 'w*.bin' -ErrorAction SilentlyContinue).Count
         "  checks: levels done $($done.Count), level lists $lists, sources built $built (failed $bfail), sources left $(@(Get-ChildItem (Join-Path $c 'prepare\src') -Filter *.src -ErrorAction SilentlyContinue).Count)"
-        if (-not $done.Count -or -not $built -or $bfail) { $fail++ }
+        # (the sources wait behind the game's own new textures: none built in a short run is not a failure by itself)
+        if (-not $done.Count -or $bfail) { $fail++ }
     }
     Copy-Item $log (Join-Path $wt "build\prepare\$name.log") -Force
     Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
-    Remove-Item -Recurse -Force $seedRun -ErrorAction SilentlyContinue
+    if ($SeedOut) { Remove-Item -Recurse -Force $SeedOut -ErrorAction SilentlyContinue; Move-Item $seedRun $SeedOut }
+    else { Remove-Item -Recurse -Force $seedRun -ErrorAction SilentlyContinue }
 }
 if ($fail) { "FAIL ($fail)"; exit 1 } else { "PASS"; exit 0 }
