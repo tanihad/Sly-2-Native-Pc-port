@@ -245,6 +245,8 @@ cbuffer reim_cb : register(b8) {
                                          // the history's depth tolerance (0: no last-frame depth in r_pw)
     float4 r_v3b;                        // (3) the game shadow's darkening written this frame (r_gsm); (shadows2) r_praw valid
                                          // (the history's one-frame outlier filter), -, -
+    float4 r_v3c;                        // (charshadow) the characters (game-lit) take the world's shadows: on, the most they
+                                         // darken (share), the map without the characters bound (r_smnc), -
 };
 #if MS
 Texture2DMS<float> r_gsm : register(t31);    // (3) the game's own shadow: how much it darkened the pixel (1: not at all; mft.hlsl GSM)
@@ -342,6 +344,30 @@ float3 ps_reim_local(float4 pos : SV_Position) : SV_Target {
     return E;
 }
 
+Texture2D<float4> r_praw : register(t12);    // (shadows2) last frame's key-light term before its resolve (r_v3b.y: valid)
+// (charshadow) in the shadow pass t12 holds the per-frame map without the characters (gpu_reim.h sm_draw_frame, R32: .r)
+#define r_smnc r_praw
+// its filtered visibility at map uv, receiver depth z: the per-frame map's filters (the wide tent, or the 4 x 4 box)
+float r_smnc_pcf(float2 uv, float z) {
+    float lit = 0.0;
+    [branch] if (r_v3.x > 0.0 && r_v3b.w > 0.0) {
+        [unroll] for (int j = 0; j < 9; j++) {
+            int jx = j % 3 - 1, jy = j / 3 - 1;
+            float4 g = r_smnc.GatherRed(l_lin, uv + float2(jx, jy) * 2.0 * r_smp.xy);
+            lit += dot(step(g, z.xxxx + 1e-5), 0.25.xxxx) * (jx == 0 ? 2.0 : 1.0) * (jy == 0 ? 2.0 : 1.0);
+        }
+        lit *= 1.0 / 16.0;
+    } else {
+        [unroll] for (int k = 0; k < 4; k++) {
+            float2 o = float2((k & 1) ? 1.0 : -1.0, (k & 2) ? 1.0 : -1.0) * r_smp.xy;
+            float4 g = r_smnc.GatherRed(l_lin, uv + o);
+            lit += dot(step(g, z.xxxx + 1e-5), 0.25.xxxx);
+        }
+        lit *= 0.25;
+    }
+    return lit;
+}
+
 // ---- screen-space shadows (half res): a short march from the surface towards the key light through the depth --------
 // (3) four channels: x the key light's visibility (the static world's casters - and in the old path every caster), y N.L,
 // z the per-frame casters' visibility (characters, props: kept apart - no history, none on the game-lit), w the game-lit mask
@@ -351,6 +377,7 @@ float4 ps_reim_shadow(float4 pos : SV_Position) : SV_Target {
     float w = l_wload(q);
     if (w >= l_z.z * 0.5 || w >= max(r_sss.w, r_smp2.x)) return float4(1.0, 0.0, 1.0, 0.0);
     float glr = r_gamelit(q, w), glit = r_v3.x > 0.0 ? glr : 0.0;   // (the mask: drawn for the rework, or the debug views 8 / 10)
+    bool chs = r_v3c.x > 0.0 && glit >= 0.5;   // (charshadow) a character taking the world's shadows
     float2 pp = pos.xy * l_map.zw;
     float3 P = l_pos(pp, w);
     float3 L = r_key.xyz;
@@ -421,7 +448,10 @@ float4 ps_reim_shadow(float4 pos : SV_Position) : SV_Target {
         float2 uv = float2(lc.x * 0.5 + 0.5, 0.5 - lc.y * 0.5);
         if (all(uv > r_smp.xy) && all(uv < 1.0 - r_smp.xy) && lc.z > 0.0 && lc.z < 1.0) {
             float lit = 0.0;
-            [branch] if (r_v3.x > 0.0 && r_v3b.w > 0.0) {
+            // (charshadow) a character reads the map without the characters (the same filter): trees, posts, props shadow
+            // it, its own body never does
+            [branch] if (chs) lit = r_v3c.z > 0.0 ? r_smnc_pcf(uv, lc.z) : 1.0;
+            else [branch] if (r_v3.x > 0.0 && r_v3b.w > 0.0) {
                 // (shadows2) a wider, tent-weighted filter: nine gathers 2 texels apart (6 x 6 texels, weights 1 2 1 x 1 2 1).
                 // The 4 x 4 box's hard 1-2 texel edges stepped as the map's casters (swaying plants, cut-out leaves) moved
                 // by a texel; a soft ~6 texel edge changes by a little instead of a whole step
@@ -444,10 +474,12 @@ float4 ps_reim_shadow(float4 pos : SV_Position) : SV_Target {
             if (r_smp3.y > 0.0) sf *= saturate(nl * 6.0);   // (fix: surfaces almost edge-on to the light fade out: no flip-flop)
             // (3) the per-frame casters (characters, props) apart: they move, so no history may smear them; and a game-lit
             // pixel (a character) takes none of them - its own shadow map texels flickered over it as it animated
-            if (r_v3.x > 0.0) occd = (1.0 - lit) * sf * (1.0 - glit);
+            if (chs) occ = max(occ, (1.0 - lit) * sf);   // (charshadow: in x - no history on the game-lit, the composite caps it)
+            else if (r_v3.x > 0.0) occd = (1.0 - lit) * sf * (1.0 - glit);
             else occ = max(occ, (1.0 - lit) * sf);
         }
-        if (r_scp.z > 0.0) {             // (2) the static world's casters, kept from frame to frame (the static shadow cache)
+        // (charshadow) with the characters' world shadows off, the static world does not shadow them either (main's look)
+        if (r_scp.z > 0.0 && (chs || r_v3.x <= 0.0 || glit < 0.5)) {   // (2) the static world's casters, kept from frame to frame (the static shadow cache)
             float4 lc2 = Pw.x * r_lc0 + Pw.y * r_lc1 + Pw.z * r_lc2 + r_lc3;
             float2 uv2 = float2(lc2.x * 0.5 + 0.5, 0.5 - lc2.y * 0.5);
             if (all(uv2 > r_scp.xx) && all(uv2 < 1.0 - r_scp.xx) && lc2.z > 0.0 && lc2.z < 1.0) {
@@ -501,7 +533,6 @@ float4 ps_reim_blur2(float4 pos : SV_Position) : SV_Target {
 // none; the history is dropped where the reprojected point was not what last frame showed there (its depth differs: it was
 // hidden, or it moved - a character) and on the game-lit pixels (characters move: the world's reprojection is wrong on them)
 Texture2D<float4> r_shist : register(t26);
-Texture2D<float4> r_praw : register(t12);    // (shadows2) last frame's key-light term before its resolve (r_v3b.y: valid)
 float4 ps_reim_shtaa(float4 pos : SV_Position) : SV_Target {
     int2 q = int2(pos.xy);
     float4 cur = r_bsrc.Load(int3(q, 0));
@@ -665,6 +696,7 @@ float4 ps_reim_stats(float4 pos : SV_Position) : SV_Target {
                 float4 sh4 = r_sh.SampleLevel(l_lin, uv, 0.0);
                 float2 sh = float2(r_v3.x > 0.0 ? min(sh4.x, sh4.z) : sh4.x, sh4.y);
                 float lit = smoothstep(0.0, 0.7, sh.y) * sh.x * (1.0 - (r_v3.x > 0.0 ? sh4.w : 0.0)), dark = saturate(sh.y * 4.0) * (1.0 - sh.x);
+                if (r_v3c.x > 0.0) dark *= lerp(1.0, r_v3c.y / max(r_key.w, 1e-3), sh4.w);   // (charshadow: the characters' capped shadow)
                 s += ao * (1.0 + r_keyc.w * lit * 0.8) * (1.0 - r_key.w * dark * 0.75);
             }
         v = float4(s / 576.0, 0.0, 0.0, 1.0);
@@ -764,7 +796,15 @@ float4 ps_reim_comp(float4 pos : SV_Position) : SV_Target {
         // a running character; shadows still darken them
         float gw = r_v3.x > 0.0 ? sh.w : 0.0;
         float lit = lerp(smoothstep(0.0, 0.7, nl), 0.5, gw) * vis, dark = saturate(lerp(nl * 4.0, 1.0, gw)) * (1.0 - vis);
-        dark *= 1.0 - 0.6 * smoothstep(0.25, 0.65, l_luma(c));   // (a lamp-lit spot keeps its own light: no mud under a canopy by the fire)
+        if (r_v3c.x > 0.0) {
+            // (charshadow) a character in a world shadow (trees, posts, props, walls, roofs - never its own body: ps_reim_shadow)
+            // darkens by at most r_v3c.y, softly with the shadow's own edge: a large part of the game is dark already and Sly
+            // must stay easy to see. Its steady half relight stays (no N.L from the depth: that flickered over a running
+            // character), so the shadow alone sets how much darker it gets
+            lit = lerp(smoothstep(0.0, 0.7, nl) * vis, 0.5, gw);
+            dark = lerp(saturate(nl * 4.0), r_v3c.y / max(r_key.w, 1e-3), gw) * (1.0 - vis);
+        }
+        dark *=1.0 - 0.6 * smoothstep(0.25, 0.65, l_luma(c));   // (a lamp-lit spot keeps its own light: no mud under a canopy by the fire)
         if (r_v3b.x > 0.0 && r_v3.x > 0.0) {
             // (3) ONE shadow per pixel: where the game's own shadow (its volumes, cast from this same light) already darkened
             // the pixel by gf, the key light's shadow only darkens further where it is darker than that - min(game, ours),
@@ -897,6 +937,10 @@ float4 ps_reim_comp(float4 pos : SV_Position) : SV_Target {
         if (r_misc.z == 8.0) o = sky ? 0.5 : gm > 0.0 || fresh ? float3(1.0, 0.0, 0.0) : saturate(gfd * sfac * 0.5).xxx;
         else o = gm > 0.0 && !sky ? saturate(kd * 0.5).xxx : 0.5;
     }   // (10: (3) the light on the game-lit (characters) alone, the rest grey)
+    else if (r_misc.z == 11.0) {                           // (11: (charshadow) the picture on the game-lit only, the rest a
+        int2 qh = int2(p / l_map.zw);                      //  pure magenta marker - the characters' brightness, measured)
+        if (sky || r_gamelit(qh, l_w.Load(int3(qh, 0))) <= 0.0) o = float3(1.0, 0.0, 1.0);
+    }
     return float4(saturate(o), pic.a);
 }
 #endif

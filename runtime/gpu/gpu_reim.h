@@ -59,8 +59,13 @@ static struct {
     float zh; int blsep;                 /* (shadows2) the per-frame casters' history share; the blur keeps game-lit / world apart */
     int pop;                             /* (shadows2) PS2_REIM_POP=0: no one-frame outlier filter in the history */
     int pcf;                             /* (shadows2) PS2_REIM_PCF=0: the 4 x 4 box filter of the key light's map */
-    int sc_cast;                         /* (3) PS2_REIM_SC_CAST=1: the static world casts through the cache (main: never read) */
+    int sc_cast;                         /* (3) the static world casts through the cache (main 0a679ce: never read; (charshadow)
+                                            on by default, PS2_REIM_SC_CAST=0 off) */
     int cur_v3;                          /* (3) this post pass takes the rework (reim_smap reads it) */
+    float char_k;                        /* (charshadow) PS2_REIM_CHAR_SH: the most a character (game-lit) darkens in a world
+                                            shadow (0: none, main's characters) */
+    int cur_char;                        /* (charshadow) this post pass gives the characters the world's shadows */
+    uint64_t nc_copies;
     uint64_t gl_frames, gl_draws;
 } RE;
 enum { RT_SHH, RT_SH, RT_SH2, RT_B6, RT_SHAFT, RT_PIC, RT_ST0, RT_ST1, RT_SCENE, RT_LOC, RT_PW, RT_RAW, RT_N };
@@ -95,6 +100,11 @@ static struct {
     ID3D11ShaderResourceView* gl_srv;
     int gl_w, gl_h, have_pw;
     int have_raw;                        /* (shadows2) RT_RAW holds last frame's key-light term before its resolve */
+    /* (charshadow) the per-frame map without the lit entries (characters): what may shadow a character (light.hlsl r_smnc) */
+    ID3D11Texture2D* nc;
+    ID3D11DepthStencilView* nc_dsv;
+    ID3D11ShaderResourceView* nc_srv;
+    int nc_n, nc_ok;
 } RR;
 /* (3) the game shadow's darkening target (reim_gsm_rtv) */
 static struct { ID3D11Texture2D* t; ID3D11RenderTargetView* rtv; ID3D11ShaderResourceView* srv; int w, h, n; uint64_t post, writes, used, seq, seq_ok; } RG;
@@ -164,7 +174,11 @@ static void re_env(void) {
     e = getenv("PS2_REIM_POP"); RE.pop = !(e && *e == '0');   /* (shadows2) the history's one-frame outlier filter */
     e = getenv("PS2_REIM_PCF"); RE.pcf = !(e && *e == '0');   /* (shadows2) the wider shadow-map filter */
     RE.blsep = (int)lt_envf("PS2_REIM_BLSEP", 0.0f);
-    e = getenv("PS2_REIM_SC_CAST"); RE.sc_cast = e && *e == '1';   /* (3) the static world's casters shadow (the cache read) */
+    e = getenv("PS2_REIM_SC_CAST"); RE.sc_cast = !(e && *e == '0');   /* (3) the static world's casters shadow (the cache read;
+                                                                          (charshadow) on by default - the owner's decision) */
+    RE.char_k = lt_envf("PS2_REIM_CHAR_SH", 0.25f);   /* (charshadow) characters in world shadows: at most this much darker */
+    if (RE.char_k < 0.0f) RE.char_k = 0.0f;
+    if (RE.char_k > 0.6f) RE.char_k = 0.6f;
     RE.night = lt_envf("PS2_REIM_NIGHT", -1.0f);     /* (tests: 0 day .. 1 night; default from the picture) */
     RE.stat_a = lt_envf("PS2_REIM_STAT_A", 0.06f);   /* the statistics' smoothing per frame */
     RE.rim = lt_envf("PS2_REIM_RIM", 1.1f);          /* rim light on lit meshes (Faithful: 0.5) */
@@ -597,6 +611,8 @@ static void reim_release(void) {
     GPU_RELEASE(RR.ds_always);
     GPU_RELEASE(RR.gl_dsv); GPU_RELEASE(RR.gl_srv); GPU_RELEASE(RR.gl);   /* (3) */
     RR.gl_w = RR.gl_h = 0; RR.have_pw = 0; RR.have_raw = 0;
+    GPU_RELEASE(RR.nc_dsv); GPU_RELEASE(RR.nc_srv); GPU_RELEASE(RR.nc);   /* (charshadow) */
+    RR.nc_n = 0; RR.nc_ok = 0;
     GPU_RELEASE(RG.rtv); GPU_RELEASE(RG.srv); GPU_RELEASE(RG.t); RG.w = RG.h = RG.n = 0;
     GPU_RELEASE(RL.buf);                 /* (local lights) */
     RE.have_key = 0;
@@ -712,7 +728,7 @@ static int sm_tex(ID3D11Texture2D** t, ID3D11DepthStencilView** dsv, ID3D11Shade
 
 /* (reimagine2) the frame's casters, all or one kind (r2_render_segment in.shadow_sel: 1 the static world, 2 the rest),
  * into dsv (n x n) through m32 (inverse world x clip, world -> the map's clip) */
-static void sm_draw(const reim_scene* S, ID3D11DepthStencilView* dsv, int n, const float* m32, int sel) {
+static void sm_draw_lit(const reim_scene* S, ID3D11DepthStencilView* dsv, int n, const float* m32, int sel, int lit) {
     const gpu_front_frame_data* fd = S->fd;
     for (int i = 0; i < S->nops; i++) {
         const gpu_fop_r2* o = (const gpu_fop_r2*)(fd->cmd + S->ops[i]);
@@ -723,8 +739,29 @@ static void sm_draw(const reim_scene* S, ID3D11DepthStencilView* dsv, int n, con
         in.shadow = 1; in.shadow_size = n; in.shadow_m = m32;
         in.shadow_at = re_x(1, RE.sh_at);   /* (2: cut-outs cast their shapes) */
         in.shadow_sel = sel; in.shadow_pv = S->pv;
+        in.shadow_lit = lit;             /* (charshadow) */
         RR.sm_draws += (uint64_t)r2_render_segment(o, fd->data, fd->data_bytes, &in);
     }
+}
+static void sm_draw(const reim_scene* S, ID3D11DepthStencilView* dsv, int n, const float* m32, int sel) { sm_draw_lit(S, dsv, n, m32, sel, 0); }
+
+/* (charshadow) the per-frame map (cleared first): with the characters' world shadows on, in two parts - the unlit casters
+ * (props, trees, posts), copied as the map a character reads (RR.nc: a character never shadows itself, and no other
+ * character shadows it), then the lit ones (characters, lit props) on top: the same map as one draw of every caster */
+static void sm_draw_frame(const reim_scene* S, int n, const float* m32, int sel) {
+    unbind_all();
+    ID3D11DeviceContext_ClearDepthStencilView(gpu_rt.ctx, RR.sm_dsv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+    if (!RE.cur_char) { sm_draw(S, RR.sm_dsv, n, m32, sel); return; }
+    if (!RR.nc || RR.nc_n != n) {
+        RR.nc_n = 0; RR.nc_ok = 0;
+        if (!sm_tex(&RR.nc, &RR.nc_dsv, &RR.nc_srv, n)) { sm_draw(S, RR.sm_dsv, n, m32, sel); return; }
+        RR.nc_n = n;
+    }
+    sm_draw_lit(S, RR.sm_dsv, n, m32, sel, 1);
+    unbind_all();
+    ID3D11DeviceContext_CopyResource(gpu_rt.ctx, (ID3D11Resource*)RR.nc, (ID3D11Resource*)RR.sm);
+    RR.nc_ok = 1; RE.nc_copies++;
+    sm_draw_lit(S, RR.sm_dsv, n, m32, sel, 2);
 }
 
 /* (reimagine2) the static shadow cache moved by (dx, dy) texels: its content copied into the other map with the offset
@@ -833,9 +870,7 @@ static int reim_smap(const reim_scene* S, const float* rndc, const float* rzab, 
      * stay out of the per-frame map as before */
     int sc_cast = !RE.cur_v3 || re_x(128, RE.sc_cast);
     if (cache && RR.sc_n && !sc_cast) {
-        unbind_all();
-        ID3D11DeviceContext_ClearDepthStencilView(gpu_rt.ctx, RR.sm_dsv, D3D11_CLEAR_DEPTH, 0.0f, 0);
-        sm_draw(S, RR.sm_dsv, n, m32, 2);
+        sm_draw_frame(S, n, m32, 2);
     } else if (cache && RR.sc_n) {
         /* (reimagine2) the static world's casters go into a light-space cache that keeps them: the game draws only what its
          * camera sees, so a tree canopy above the picture, a wall behind the camera, cast nothing in a per-frame map - their
@@ -882,13 +917,9 @@ static int reim_smap(const reim_scene* S, const float* rndc, const float* rzab, 
                     fresh ? "fresh" : drew ? "moved" : "keep", RR.sc_c[0], RR.sc_c[1], RR.sc_z0, RR.sc_zr, Rc, px, py, cz,
                     (unsigned long long)RR.sc_age);
         RR.sc_age++;
-        unbind_all();
-        ID3D11DeviceContext_ClearDepthStencilView(gpu_rt.ctx, RR.sm_dsv, D3D11_CLEAR_DEPTH, 0.0f, 0);
-        sm_draw(S, RR.sm_dsv, n, m32, 2);
+        sm_draw_frame(S, n, m32, 2);
     } else {
-        unbind_all();
-        ID3D11DeviceContext_ClearDepthStencilView(gpu_rt.ctx, RR.sm_dsv, D3D11_CLEAR_DEPTH, 0.0f, 0);
-        sm_draw(S, RR.sm_dsv, n, m32, 0);
+        sm_draw_frame(S, n, m32, 0);
     }
     unbind_all();
     bind_frame_buffers();
@@ -1051,7 +1082,9 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
           *rhf = rc + 40, *rvig = rc + 44, *rsh = rc + 48, *rbl = rc + 52, *rmisc = rc + 56, *rkc = rc + 60, *rlm = rc + 64, *rsmp = rc + 80, *rppv = rc + 92, *rpndc = rc + 108, *rptaa = rc + 112, *rks = rc + 116, *rlc = rc + 120;
     int v3 = RE.v2 && re_x(64, RE.v3);   /* (3) the shadows rework (PS2_REIM_X=64 with PS2_GPU_AB_R8=4096: A old, B new) */
     RE.cur_v3 = v3;
-    int glm = 0;                         /* (3) the game-lit mask drawn this frame */
+    /* (charshadow) the characters take the world's shadows, mildly (PS2_REIM_X=16384 with PS2_GPU_AB_R8=4096: A off, B on) */
+    RE.cur_char = v3 && RE.char_k > 0.0f && re_x(16384, 1);
+    int glm = 0;                        /* (3) the game-lit mask drawn this frame */
     int shkey = re_x(4, RE.shaft_key);
     rks[2] = shkey ? 0.0f : -1.0f;       /* (2: no key light in front: no shafts) */
     rks[3] = re_x(8, 1) ? RE.fire_k : 0.0f;
@@ -1118,9 +1151,10 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
                     (unsigned long long)RE.map_ops, (unsigned long long)RE.map_fd, (unsigned long long)RE.key_snaps,
                     (unsigned long long)RE.sc_fresh, (unsigned long long)RE.sc_moves, (unsigned long long)RW.switches, (unsigned long long)RW.cuts, (unsigned long long)RW.old_wrong);
         if (RE.log && RE.posts % 600 == 0 && RE.v3)
-            gpu_log("reim3-stats: game-lit mask %llu frames (%llu draws), game shadow pass %llu written / %llu used (shadow sequences %llu, %llu run)",
+            gpu_log("reim3-stats: game-lit mask %llu frames (%llu draws), game shadow pass %llu written / %llu used (shadow sequences %llu, %llu run), "
+                    "static casting %d, characters' map %llu",
                     (unsigned long long)RE.gl_frames, (unsigned long long)RE.gl_draws, (unsigned long long)RG.writes, (unsigned long long)RG.used,
-                    (unsigned long long)RG.seq, (unsigned long long)RG.seq_ok);
+                    (unsigned long long)RG.seq, (unsigned long long)RG.seq_ok, RE.sc_cast, (unsigned long long)RE.nc_copies);
     }
     if (re_fix() && have_world && RR.have_prev && RR.prev_serial != S->serial) {   /* (fix: the key-light term's history) */
         memcpy(rppv, RR.ppv, sizeof RR.ppv); memcpy(rpndc, RR.pndc, sizeof RR.pndc); rptaa[0] = 0.9f;
@@ -1159,6 +1193,10 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
     rv3b[2] = RE.dbg == 8 && RR.have_pw && rptaa[0] > 0.0f ? 1.0f : 0.0f;   /* (shadows2) view 8: r_pw = last frame's depth */
     rv3b[3] = v3 && re_x(8192, RE.pcf) ? 1.0f : 0.0f;   /* (shadows2) the wider shadow-map filter (PS2_REIM_X=8192: A off / B on) */
     if (gsm) RG.used++;
+    float* rv3c = rc + 152;              /* (charshadow) light.hlsl r_v3c: on, the most darkening, the no-character map bound */
+    int chs = RE.cur_char && glm;
+    rv3c[0] = chs ? 1.0f : 0.0f; rv3c[1] = RE.char_k;
+    rv3c[2] = chs && RR.nc_ok && rsmp[5] > 0.0f && RR.nc_n == RR.sm_n ? 1.0f : 0.0f;
     ID3D11DeviceContext_UpdateSubresource(gpu_rt.ctx, (ID3D11Resource*)RR.cb, 0, NULL, rc, 0, 0);
 #define LT_SIZE(v, w, h) do { (v)[0] = (float)(w); (v)[1] = (float)(h); (v)[2] = 1.0f / (float)(w); (v)[3] = 1.0f / (float)(h); } while (0)
     if (RE.log && LT.frames % 600 == 0)
@@ -1218,8 +1256,10 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
          * kept out of the per-frame map when the cache is on - cast nothing at all since reimagine2 */
         if (v3 && re_x(128, RE.sc_cast) && rlc[18] > 0.0f && RR.sc_n) lt_srv(27, RR.sc_srv[RR.sc_cur]);
         if (glm) lt_srv(29, RR.gl_srv);
+        if (rv3c[2] > 0.0f) lt_srv(12, RR.nc_srv);   /* (charshadow: what may shadow a character) */
         lt_pass(RR.rtv[RT_SH], hw, hh, GPU_SH_ps_reim_shadow, off);
         rr_unbind();
+        lt_srv(12, NULL);
         for (int k = 0; k < 2; k++) {
             ldir[0] = k ? 0.0f : 1.0f; ldir[1] = k ? 1.0f : 0.0f;
             lt_cb(cb, 36);
