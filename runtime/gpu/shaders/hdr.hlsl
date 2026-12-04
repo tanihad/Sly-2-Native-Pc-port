@@ -2,8 +2,8 @@
 // frame's HUD draws (scissor), after them. x = the picture now (the HUD drawn), s = a copy of those rectangles taken just
 // before the first HUD draw. 1 where the HUD changed a pixel (shown at the paper white: never expanded), 0 where it is
 // still the game's 3D - unchanged, or uniformly darker (a fade, a dark translucent panel over the scene).
-Texture2D<float4> hx : register(t0);
-Texture2D<float4> hs : register(t1);
+Texture2D<float4> hx : register(t14);   // (t14 / t15: slots the executor binds only for passes like this one, as light.hlsl)
+Texture2D<float4> hs : register(t15);
 
 float ps_hdr_mask(float4 pos : SV_Position) : SV_Target {
     int3 p = int3(pos.xy, 0);

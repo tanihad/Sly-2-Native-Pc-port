@@ -198,7 +198,7 @@ static void hm_mask(hm_seg* s) {
     set_blend(blend_state(BL_OFF, 15));
     set_ps(gpu_ps(GPU_SH_ps_hdr_mask));
     ID3D11ShaderResourceView* sv[2] = { c->psrv, HM.snap_srv[ct] };
-    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 0, 2, sv);
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 14, 2, sv);   /* (not t0: the frame's vram view stays bound) */
     for (int k = 0; k < s->nr; k++) {
         const int* r = s->r[k];
         if (r[2] <= r[0] || r[3] <= r[1]) continue;
@@ -209,7 +209,7 @@ static void hm_mask(hm_seg* s) {
         gpu_rt.n_draws++;
     }
     ID3D11ShaderResourceView* none[2] = { NULL, NULL };
-    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 0, 2, none);
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 14, 2, none);
     ID3D11RenderTargetView* nr = NULL;
     ID3D11DeviceContext_OMSetRenderTargets(gpu_rt.ctx, 1, &nr, NULL);
     hm_rebind();
