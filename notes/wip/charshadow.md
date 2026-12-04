@@ -46,12 +46,19 @@ no self-shadowing, no extra flicker. Faithful / Retro shaders byte-identical to 
 - Gates on v3: gpu_diff_all 28/28; m9_exact S1+S3 -Game all identical (base = main's gpu_diff_mixed_s1 gs_replay copy);
   r2_sweep Faithful 9/9. Notes section "Characters in world shadows" written (gates line pending).
 
+- r2_sweep Reimagined (PS2_REIMAGINE=1) 9/9. reim_stability_gate warm PASS (orbit 0.946x, trees 0.995x), -Cold PASS
+  (0.978x, 1.079x). run_tests 20 PASS / 0 FAIL; shader compare on final: 9 REIM differ only.
+- Unit suites on final: 27/28; `shot` fails for main's base exe too (black picture at pad frame 300 with ~8 other
+  games on the GPU) - environmental; it passed on v1 when the PC was quieter.
+- gfx_stress -Cold: the PC is shared by 5 other jobs (up to 8 games at once, GPU 100 %, VRAM full); runs starved (0 /
+  11 changes, logs freezing for minutes). Base exe alone 1 x 600 s: PASS 2045 changes; v3 1 x 600 s: 262 changes, 0
+  crashes, ran to the end (slow, not hung). GPU lock helper: build\charshadow\tools\locked.ps1.
+
 ## In progress
-- r2_sweep Reimagined (PS2_REIMAGINE=1).
+- gfx_stress -Cold -Seconds 900 (2 runs) under the lock (waiting for the hdr job's lock).
 
 ## Next
-1. stability warm + -Cold, gfx_stress -Cold, run_tests summary, shader compare on final, notes gates line
-2. Full gates (gpu_diff_all, m9_exact S1+S3 -Game, r2_sweep F+R, stability warm+cold, gfx_stress -Cold), notes.
+1. gfx_stress result into the notes' gates line; mark complete; report.
 
 ## Findings / traps
 - `rd` is a PowerShell alias of Remove-Item: a helper function named rd deleted its input files.
