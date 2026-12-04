@@ -18,7 +18,7 @@
  *   cost            nothing when the frame draws no water layer (no pass at all)
  *
  * Switches: PS2_REIM_WATER=0 (none), PS2_REIM_X=32768 with PS2_GPU_AB_R8=4096 (A off / B on in one run), tuning
- * PS2_REIM_WATER_K (strength 1.0), _F0 (0.05), _RIPPLE (1.0), _LEN (ray length, 3000 units), _HIST (0.85), _SKY (0.6: the
+ * PS2_REIM_WATER_K (strength 1.0), _F0 (0.10), _RIPPLE (1.0), _LEN (ray length, 3000 units), _HIST (0.85), _SKY (0.6: the
  * fallback's share), _MAX (0.8: the largest weight); PS2_REIM_WATER_DBG=1 (the mask in magenta) / 2 (the reflection alone) /
  * 3 (confidence, weight). Log (PS2_REIM_LOG=1): a "reim-water" line every 600 post passes. GPU profile: "reim-water". */
 
@@ -38,7 +38,18 @@ static struct {
     float ppv[16], pndc[4]; int have_prev;   /* last frame's world x clip / ndc mapping (its filtered result in t[cur]) */
     float clock;                         /* seconds: 1 / frame rate per post pass (deterministic) */
     uint64_t frames, water_frames, draws;
+    uint64_t mir_frames, mir_ents, all_ents;   /* (diagnostics, PS2_REIM_LOG) water frames with mirrored entries */
 } WA;
+/* the determinant of a 4 x 4 (row-major): its sign against the frame's world x clip tells a mirrored object */
+static double wa_det4(const float* m) {
+    double a[16];
+    for (int i = 0; i < 16; i++) a[i] = m[i];
+    double s0 = a[0] * a[5] - a[4] * a[1], s1 = a[0] * a[6] - a[4] * a[2], s2 = a[0] * a[7] - a[4] * a[3];
+    double s3 = a[1] * a[6] - a[5] * a[2], s4 = a[1] * a[7] - a[5] * a[3], s5 = a[2] * a[7] - a[6] * a[3];
+    double c5 = a[10] * a[15] - a[14] * a[11], c4 = a[9] * a[15] - a[13] * a[11], c3 = a[9] * a[14] - a[13] * a[10];
+    double c2 = a[8] * a[15] - a[12] * a[11], c1 = a[8] * a[14] - a[12] * a[10], c0 = a[8] * a[13] - a[12] * a[9];
+    return s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0;
+}
 
 static void wa_env(void) {
     if (WA.env) return;
@@ -46,7 +57,7 @@ static void wa_env(void) {
     const char* e = getenv("PS2_REIM_WATER"); WA.on = !(e && *e == '0');
     e = getenv("PS2_REIM_WATER_DBG"); WA.dbg = e && *e ? atoi(e) : 0;
     WA.k = lt_envf("PS2_REIM_WATER_K", 1.0f);
-    WA.f0 = lt_envf("PS2_REIM_WATER_F0", 0.05f);
+    WA.f0 = lt_envf("PS2_REIM_WATER_F0", 0.10f);
     WA.ripple = lt_envf("PS2_REIM_WATER_RIPPLE", 1.0f);
     WA.len = lt_envf("PS2_REIM_WATER_LEN", 3000.0f);
     WA.hist = lt_envf("PS2_REIM_WATER_HIST", 0.85f);
@@ -115,6 +126,18 @@ static int reim_water_mask(const reim_scene* S, const float* rndc, int pw, int p
     WA.draws += (uint64_t)n;
     WA.drawn = n > 0;
     if (!WA.drawn) WA.have_prev = 0;
+    if (RE.log && WA.drawn) {            /* (diagnostics: mirrored entries - a game reflection by flipped geometry would show here) */
+        double dp = wa_det4(S->pv);
+        uint32_t mir = 0, all = 0;
+        for (int i = 0; i < S->nops; i++) {
+            const gpu_fop_r2* o = (const gpu_fop_r2*)(fd->cmd + S->ops[i]);
+            if (o->ent_off + (size_t)o->nent * sizeof(gpu_r2_entry) > fd->data_bytes) continue;
+            const gpu_r2_entry* ent = (const gpu_r2_entry*)(fd->data + o->ent_off);
+            for (uint32_t k = 0; k < o->nent; k++, all++) if (wa_det4(ent[k].m) * dp < 0.0) mir++;
+        }
+        WA.mir_ents += mir; WA.all_ents += all;
+        if (mir) WA.mir_frames++;
+    }
     return WA.drawn;
 }
 
@@ -208,7 +231,9 @@ static void reim_water(mtarget* c, mtarget* z, const reim_scene* S, float* cb, c
     memcpy(WA.pndc, rndc, 16);
     WA.have_prev = 1;
     if (RE.log && WA.water_frames % 600 == 1)
-        gpu_log("reim-water: %llu of %llu post passes with water, %.1f water draws a frame, history %s", (unsigned long long)WA.water_frames,
-                (unsigned long long)WA.frames, (double)WA.draws / (double)WA.water_frames, hist ? "on" : "off");
+        gpu_log("reim-water: %llu of %llu post passes with water, %.1f water draws a frame, history %s; mirrored entries in %llu of "
+                "them (%llu of %llu entries)", (unsigned long long)WA.water_frames, (unsigned long long)WA.frames,
+                (double)WA.draws / (double)WA.water_frames, hist ? "on" : "off", (unsigned long long)WA.mir_frames,
+                (unsigned long long)WA.mir_ents, (unsigned long long)WA.all_ents);
     prof_mark(pc);
 }
