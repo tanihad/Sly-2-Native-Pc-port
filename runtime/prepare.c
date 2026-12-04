@@ -430,6 +430,19 @@ static void census_cleanup(void) {
     ppath(L"run\\sly2.ini", p, 760); DeleteFileW(p);
 }
 
+/* the sources waiting to be built (files on disk: whatever the builder's own listing says) */
+static int count_src(void) {
+    wchar_t pat[760];
+    ppath(L"src\\*.src", pat, 760);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    int n = 0;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do n++; while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
 static double free_mb(void) {
     ULARGE_INTEGER fr;
     return cdir[0] && GetDiskFreeSpaceExW(cdir, &fr, NULL, NULL) ? (double)fr.QuadPart / 1048576.0 : 1e9;
@@ -496,9 +509,13 @@ static void manager_tick(void) {
         }
     }
     if (!act && M.child) end_census(M.wanted == 1 ? "the Reimagined textures are off" : "stopped");
-    int waiting = -1, built = 0;
-    if (gpu_prep_build_stats) gpu_prep_build_stats(&waiting, &built);
-    /* done: every level looked at and no source left (twice 6 s apart: the census' last files are listed) */
+    int lw = -1, built = 0;
+    if (gpu_prep_build_stats) gpu_prep_build_stats(&lw, &built);
+    (void)lw;
+    static ULONGLONG counted;                  /* (the files themselves: every 5 s, every second once the census is done) */
+    static int waiting = -1;
+    if (waiting < 0 || census_done || now - counted >= 5000) { waiting = count_src(); counted = now; }
+    /* done: every level looked at (the census ended) and no source file left for 12 s */
     if (act && census_done && !M.child && waiting == 0) {
         if (!M.zero_since) M.zero_since = now;
         else if (now - M.zero_since > 12000) {
