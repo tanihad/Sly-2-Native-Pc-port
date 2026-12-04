@@ -2,6 +2,13 @@
 
 ## Resume here (read first in a new session)
 
+**2026-12-04: merged hdr (44b42b9), hudhd (36b838f), charshadow (82b9965), water (2bfbd34); test build 0.1.1359 in
+dist\Sly2 for the owner to test. The owner said stop: all jobs paused.** Each branch passed its own full gates; the
+combined tree has only run_tests (16/16). Paused and resumable from their checkpoints: integ (combined gates on 2bfbd34,
+worktree sly2-worktrees\integ, has hdr_check fix badb64d to cherry-pick - reviewed OK), chars (notes/wip/chars.md, gates
+mostly done), prepall (notes/wip/prepall.md). Owner decision pending: water on harbours/lakes/canals (several days, needs an
+exact-path water mask).
+
 **2026-12-03: owner's decisions on 0.1.1307 and the queue.** Faithful stays as is (no PS2_LIGHT_SOFT_STABLE). Static-world
 shadows (walls/roofs/trees) become part of Reimagined by default, not a menu option; characters darken in world shadows
 but only mildly (visibility: much of the game is dark). Job: next/charshadow (worktree sly2-worktrees\charshadow, from
