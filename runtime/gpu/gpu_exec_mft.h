@@ -1526,8 +1526,8 @@ static int mft_tess(float k[8]) {
     if (lv <= 0 || alpha <= 0.0f || !r8p_on(R8P_TESS)) return 0;
     memset(k, 0, 8 * sizeof(float));
     k[0] = alpha;
-    k[1] = lv >= 3 ? 12.0f : lv == 2 ? 8.0f : 5.0f;
-    k[2] = (lv >= 3 ? 0.25f : lv == 2 ? 0.35f : 0.5f) * tolk;
+    k[1] = lv >= 3 ? 10.0f : lv == 2 ? 6.0f : 4.0f;
+    k[2] = (lv >= 3 ? 0.35f : lv == 2 ? 0.5f : 0.75f) * tolk;
     k[4] = dbg;
     return lv;
 }

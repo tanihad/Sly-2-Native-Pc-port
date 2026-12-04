@@ -1241,6 +1241,7 @@ static struct {
      * phases (alternating every <frames> frames), and the GPU time is accumulated per phase (prof-ab lines) */
     int ab, ab_b, ab_skip, ab_ee;
     double ab_ms[2][PR_N], ab_tot[2];
+    uint64_t ab_inv[2][PR_N], ab_prims[2][PR_N];   /* (chars) PS2_GPU_PROF=2 with A/B: PS invocations, primitives per phase */
     uint32_t ab_n[2];
     /* (r8-perf) PS2_GPU_PROF_OPS_N=<n>: the op signatures of n frames from PS2_GPU_PROF_OPS on, averaged (only modern-frame-
      * target frames count when MFT is on: PS2_GPU_PROF_OPS_MFT=1); PS2_GPU_AB_R8=<mask>: only this task's features (R8P_*)
@@ -1449,6 +1450,7 @@ static void prof_end(void) {
     if (PR.ab > 0 && PR.ab_skip > 0) PR.ab_skip--;   /* (r2-m5b) the frames after a switch: in flight / the EE's lag */
     else if (PR.ab > 0) {                /* (r2-m7b) per A / B phase */
         for (int c = 0; c < PR_N; c++) PR.ab_ms[PR.ab_b][c] += f[c];
+        for (int c = 0; c < PR_N; c++) { PR.ab_inv[PR.ab_b][c] += fi[c]; PR.ab_prims[PR.ab_b][c] += fp[c]; }   /* (chars) */
         PR.ab_tot[PR.ab_b] += ft;
         PR.ab_hud[PR.ab_b] += fh;
         PR.ab_n[PR.ab_b]++;
@@ -1478,6 +1480,13 @@ static void prof_end(void) {
             if (PR.ab_ms[b][c] > 0) o += snprintf(line + o, sizeof line - (size_t)o, " %s %.3f", pr_names[c], PR.ab_ms[b][c] / PR.ab_n[b]);
         snprintf(line + o, sizeof line - (size_t)o, " | hud %.3f", PR.ab_hud[b] / PR.ab_n[b]);
         gpu_log("%s", line);
+        if (PR.on >= 2) {                /* (chars) the phase's PS invocations (M) / primitives (k) per frame */
+            o = snprintf(line, sizeof line, "prof-ab-stats %c:", 'A' + b);
+            for (int c = 0; c < PR_N && o < (int)sizeof line - 48; c++)
+                if (PR.ab_inv[b][c]) o += snprintf(line + o, sizeof line - (size_t)o, " %s %.3f/%.1f", pr_names[c],
+                                                   (double)PR.ab_inv[b][c] / PR.ab_n[b] / 1e6, (double)PR.ab_prims[b][c] / PR.ab_n[b] / 1e3);
+            gpu_log("%s", line);
+        }
     }
     if (PR.on >= 2) {                    /* per frame: PS invocations (M), samples passing depth (M), primitives (k) */
         o = snprintf(line, sizeof line, "prof-stats per frame (PS invocations M / samples passed M / primitives k):");

@@ -652,14 +652,17 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                         el = !mm || mm->any_lit;
                     }
                 }
-                int sk = 0;                  /* (chars) a member mesh is skinned: the chunk through the tessellation stages */
+                /* (chars) a character's mesh among the members, and no member whose smooth normals must stay unused (a lit
+                 * mesh that is not a character's would move too): the chunk through the tessellation stages */
+                int sk = 0;
                 if (tess) {
                     const uint32_t* mem = (const uint32_t*)(fdata + (size_t)pc[c].first * 32u);
-                    for (uint32_t k = 0; k < pc[c].n && !sk; k++) {
+                    for (uint32_t k = 0; k < pc[c].n; k++) {
                         size_t ro = (size_t)mem[k] * 32u;
-                        if (ro + sizeof(gpu_r2_draw) > fdata_bytes) break;
+                        if (ro + sizeof(gpu_r2_draw) > fdata_bytes) { sk = 0; break; }
                         const r2_mesh* mm = r2_mesh_get(((const gpu_r2_draw*)(fdata + ro))->mesh);
-                        sk = tess_mesh(mm, fba);
+                        if (tess_mesh(mm, fba)) sk = 1;
+                        else if (mm && mm->smooth) { sk = 0; break; }
                     }
                 }
                 if (sk) { r2g_bind_pipe(R.d, R.tsp[etex][1][disc ? (in->msaa > 1 ? 2 : 0) : 1]); R.tess_draws += pc[c].n; }

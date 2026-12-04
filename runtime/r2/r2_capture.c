@@ -656,8 +656,8 @@ static void curve_set(void) {
     if (gpu_ab_phase == 0 && (ab_r8 & (64 | 1024 | 16384))) lv = 0;
     r2_curve.on = lv > 0 && alpha > 0.0f;
     r2_curve.alpha = alpha;
-    r2_curve.tol = (lv >= 3 ? 0.06f : lv == 2 ? 0.09f : 0.12f) * tolk;   /* (GS pixels: ~0.25 .. 0.5 pixels at 1440p) */
-    r2_curve.kmax = lv >= 3 ? 6 : lv == 2 ? 4 : 3;
+    r2_curve.tol = (lv >= 3 ? 0.09f : lv == 2 ? 0.12f : 0.18f) * tolk;   /* (GS pixels: ~0.35 .. 0.75 pixels at 1440p) */
+    r2_curve.kmax = lv >= 3 ? 5 : lv == 2 ? 4 : 3;
 }
 
 static uint32_t fail_bytes;               /* (r2-m5, census) the bytes of the chain mesh_for failed on last */
