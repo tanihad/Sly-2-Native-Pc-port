@@ -367,9 +367,9 @@ static int hdr_update(void) {
     int on = HE.env_on >= 0 ? HE.env_on : (int)hcf_on;
     int want;
     if (P.sc) want = on && (H.d.enabled || HE.force) && H.fail_version != v;
+    else want = on && HE.sim && P.off && (!gpu_hdr_ab_on || gpu_hdr_ab_on());   /* (headless measurements) */
     if (HE.toggle > 0 && ++H.tog % HE.toggle == 0) H.tog_on ^= 1;   /* (PS2_HDR_TOGGLE: the switch under stress) */
     if (HE.toggle > 0) want = want && H.tog_on;
-    else want = on && HE.sim && P.off && (!gpu_hdr_ab_on || gpu_hdr_ab_on());   /* (headless measurements) */
     /* brightness: the setting / environment, else Windows' SDR content brightness, else 200 nits; the peak: the setting /
      * environment, else the display's peak; never below the paper white */
     float paper = HE.env_paper > 0 ? HE.env_paper : hcf_paper > 0 ? (float)hcf_paper : P.sc ? (H.d.sdr_white >= 80.0f ? H.d.sdr_white : 200.0f) : HE.sim_paper;

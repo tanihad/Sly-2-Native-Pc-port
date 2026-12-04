@@ -277,6 +277,9 @@ to that row; the page's tab stays lit.
 | | Aspect ratio | 4:3 (original) / 16:10 / 16:9 / 21:9 / 32:9 / the display's | display.aspect |
 | | Frame rate limit | 60 fps (original) / 120 / 144 / 165 / 200 / Display / Unlimited | display.frame_rate |
 | | VSync | On / Off / Adaptive | graphics.vsync |
+| | HDR (hdr, 2026-12-04) | Off / On; disabled "This display does not support HDR", note "Turn on "Use HDR" in Windows' display settings to use it" while Windows HDR is off | display.hdr |
+| | HDR brightness | Auto (N nits: Windows' SDR content brightness) / 80 .. 400 nits; disabled while HDR is off | display.hdr_paper_white |
+| | HDR peak brightness | Auto (N nits: the display's peak) / 400 .. 4000 nits; disabled while HDR is off | display.hdr_peak |
 | | Show frame rate | Off / On | window.show_fps |
 | Audio | Master, Music, Effects volume, Speakers (Stereo / Mono / Surround), Sound in the background (unchanged) | | audio.* |
 | Controls | Invert camera | Off / Vertical / Horizontal / Both (the X and Y inversions in one row) | [controls] invert_camera_x / _y |
