@@ -33,12 +33,21 @@ in the background, resumable, cancellable, with progress + estimates; cache key/
   writes sources; Faithful-look census keys == Reimagined keys (547 common of 556, metadata identical).
 - scripts/prepare_gate.ps1 (on/off runs at the owner's settings, ep2 hub walk, checks).
 
+- Verified end to end (build\exp\p7, owner_seed copy, world 3): census 204 listed / 144 sources -> all built by the
+  game's net -> "all levels prepared", state done, census scratch cleaned. Resume (r1): game killed mid-level -> census
+  killed with it (job), next start continues (state on), the interrupted level redone (only 38 new sources: the rest
+  were files already), then 12 and 4.
+- Fixed on the way: census waits for the title (world table set), no software fallback / fixed 1x (contention made it
+  switch), done counts the source files itself (a stale builder listing declared done too early), crash-only skip,
+  lists merged on write (ra_level_write), PS2_PREPARE_ECO=0 for tests (EcoQoS starves the census when other agents
+  saturate the CPU: 90 % load).
+- Unit suites all pass except `shot` (known flaky under load: 1 PNG, black at pad frame 300); run_tests 16/16.
+
 ## Next
-1. When the GPU is quiet (other agents had 6-9 game runs, GPU 100 %, 7.4 GB VRAM): prepare_gate -Mode on with a short
-   world list for correctness (p3 stalled under contention: re-verify the census completes, lists w3/w12 written).
-2. Lock + prepare_gate -Mode both -Seed build\exp\owner_seed (copy of the owner's cache) for frame times.
-3. Resume test: kill the parent mid-census, start again -> continues (progress kept).
-4. Notes (ai-textures.md "Prepare all levels", settings.md, pc-menu.md), gates, final report.
+1. Gates running (build\exp\gates.ps1 -> build\exp\gates.txt: m9_exact S1+S3 -Game, gpu_diff_all).
+2. Lock + build\exp\measure.ps1 (prepare_gate -Mode both, owner_seed) for frame times; then fill the notes' numbers.
+3. shot unit suite again on a quieter PC; tex_pop_gate; gfx_stress_gate -Cold.
+4. Final notes / progress entry, checkpoint complete, report.
 
 ## Findings / traps
 - The worktree has no tools/: use `. C:\Users\tanih\Projects\sly2-decomp\scripts\env.ps1` (git, clang).
