@@ -9,6 +9,10 @@ but only mildly (visibility: much of the game is dark). Job: next/charshadow (wo
 each: (1) sharp HUD and menus (high-res instead of stretched low-res), (2) water reflections, (3) HDR output, (4) smoother /
 more detailed characters (needs a new AI model: ASK the owner before downloading, name it + size + source), (5) "Prepare
 all levels" menu entry (around scripts/ai_prepare_all.ps1). Release 1.2 still waits for the owner's OK on a test build.
+2026-12-04: owner asked to run them in parallel and supervise. Running at once, each in sly2-worktrees\<name>, branch
+next/<name> from 51d47d9 (checkpoints notes/wip/<name>.md): charshadow, hudhd, water, hdr, chars (part B = model research
+only, no download), prepall. Timed runs share C:\Users\tanih\Projects\sly2-worktrees\gpu-measure.lock (stale after 90 min).
+Merge one at a time into main, gates on the combined tree after each, test build after each.
 
 **2026-11-12: next/shadows2 merged (feecf9c); test build 0.1.1307 in dist\Sly2 = the 1.2 candidate (owner to playtest;
 NOT released).** Branch gates (code identical after merge): reim_shadow_gate PASS on 3-run medians (ground flicker 0.68x
