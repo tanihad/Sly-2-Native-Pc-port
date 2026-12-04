@@ -109,3 +109,19 @@ SDR desktop: accepted (DXGI reports the colour space presentable; DWM converts).
 Not testable here: a real HDR display (the owner's monitor can do HDR, Windows HDR is off), moving the window between an
 HDR and an SDR monitor (one monitor) and switching Windows HDR while running (no system changes allowed). The code path for
 both is the same as the toggle stress (detection thread -> version -> ResizeBuffers / colour space).
+
+## Cost (RTX 4060 Ti, the owner's settings: 2560 x 1440, 100 %, MSAA 2x, thin outlines, Reimagined, 165 fps; ep1 hub)
+
+In-run A/B (headless, `PS2_GPU_AB=600 PS2_GPU_AB_R8=16384 PS2_HDR_HEADLESS=200:1000`: SDR in A phases, HDR10 in B;
+`PS2_GPU_PROF=1` for the passes). The PC was shared with other jobs' game runs the whole time, so whole-frame times
+wander by several ms between phases; the per-pass numbers are the reliable ones:
+
+| | SDR (A) | HDR10 (B) |
+|---|---|---|
+| present passes (GPU, profile) | 0.447 ms | 0.544 ms (first B window; same-load categories equal) |
+| HUD snapshot + mask (`hdr-mask`) | - | 0.005 ms |
+| present (frame stats, 3 runs) | 0.21 / 0.24 / 0.29 ms | 0.33 / 0.33 / 0.32 ms (scRGB: +0.08..0.10 ms) |
+
+HDR on: about **+0.1 ms** per picture (the expansion skips every pixel below the knee before any pow; the encode is the
+rest). HDR off: **0** - no pass, no resource, the SDR shaders byte-identical; the render thread only reads one counter per
+present; the display thread wakes every 500 ms.
