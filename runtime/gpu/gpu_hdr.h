@@ -433,7 +433,9 @@ static void hdr_bind(int extended) {
         f[3] = HE.pw;
         f[4] = HE.satw;
         u[5] = (extended ? 1u : 0u) | (H.fmt ? 0u : 2u) | (HE.srgb ? 4u : 0u) | (HE.dbg ? 8u : 0u);
-        f[6] = f[7] = 0.0f;
+        /* the knee as a picture value (a pixel whose brightest channel is below it is never expanded) */
+        f[6] = HE.srgb ? (HE.knee <= 0.0031308f ? HE.knee * 12.92f : 1.055f * powf(HE.knee, 1.0f / 2.4f) - 0.055f) : powf(HE.knee, 1.0f / 2.2f);
+        f[7] = 0.0f;
         ID3D11DeviceContext_Unmap(gpu_rt.ctx, (ID3D11Resource*)H.cb, 0);
     }
     ID3D11DeviceContext_PSSetConstantBuffers(gpu_rt.ctx, 2, 1, &H.cb);

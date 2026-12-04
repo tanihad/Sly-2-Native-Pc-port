@@ -68,7 +68,8 @@ cbuffer hdr_cb : register(b2) {
     float h_satw;                        // the brightest channel's share of the measure (the rest: luminance)
     uint h_flags;                        // 1 extended values (a mask bound / expanded input), 2 HDR10 (else scRGB),
                                          // 4 sRGB transfer (else gamma 2.2), 8 show the classification (debugging)
-    float2 h_pad;
+    float2 h_pad;                        // x: the knee as a picture (transfer-encoded) value
+
 };
 float3 h_lin(float3 g) {
     g = max(g, 0.0);
@@ -82,12 +83,16 @@ float3 h_gam(float3 l) {
 }
 // a picture value of the game's 3D: highlights expanded towards the peak (hue kept), the rest exactly as in SDR
 float3 h_expand(float3 f, float hud) {
-    float3 l = h_lin(f);
-    float y = dot(l, float3(0.2126, 0.7152, 0.0722));
-    float m = lerp(y, max(l.r, max(l.g, l.b)), h_satw);
-    float t = saturate((m - h_knee) / max(1.0 - h_knee, 1e-3));
-    float gain = hud > 0.5 ? 1.0 : 1.0 + h_gmax * pow(t, h_pow);
-    float3 r = gain > 1.0001 ? h_gam(l * gain) : f;
+    float3 r = f;
+    float gain = 1.0;
+    [branch] if (hud <= 0.5 && max(f.r, max(f.g, f.b)) > h_pad.x) {   // (h_pad.x: the knee as a picture value - the measure
+        float3 l = h_lin(f);                                          //  never exceeds the brightest channel: most pixels stop here)
+        float y = dot(l, float3(0.2126, 0.7152, 0.0722));
+        float m = lerp(y, max(l.r, max(l.g, l.b)), h_satw);
+        float t = saturate((m - h_knee) / max(1.0 - h_knee, 1e-3));
+        gain = 1.0 + h_gmax * pow(t, h_pow);
+        if (gain > 1.0001) r = h_gam(l * gain);
+    }
     if (h_flags & 8u) r *= hud > 0.5 ? float3(1.0, 0.55, 1.0) : gain > 1.0001 ? float3(0.6, 1.0, 0.6) : float3(1.0, 1.0, 1.0);   // (debugging: HUD magenta, expanded green)
     return r;
 }
