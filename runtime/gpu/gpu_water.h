@@ -18,7 +18,7 @@
  *   cost            nothing when the frame draws no water layer (no pass at all)
  *
  * Switches: PS2_REIM_WATER=0 (none), PS2_REIM_X=32768 with PS2_GPU_AB_R8=4096 (A off / B on in one run), tuning
- * PS2_REIM_WATER_K (strength 1.0), _F0 (0.10), _RIPPLE (1.0), _LEN (ray length, 3000 units), _HIST (0.85), _SKY (0.6: the
+ * PS2_REIM_WATER_K (strength 1.0), _F0 (0.10), _RIPPLE (1.0), _LEN (ray length, 3000 units), _HIST (0.85), _SKY (0.4: the
  * fallback's share), _MAX (0.8: the largest weight); PS2_REIM_WATER_DBG=1 (the mask in magenta) / 2 (the reflection alone) /
  * 3 (confidence, weight). Log (PS2_REIM_LOG=1): a "reim-water" line every 600 post passes. GPU profile: "reim-water". */
 
@@ -62,7 +62,7 @@ static void wa_env(void) {
     WA.ripple = lt_envf("PS2_REIM_WATER_RIPPLE", 1.0f);
     WA.len = lt_envf("PS2_REIM_WATER_LEN", 3000.0f);
     WA.hist = lt_envf("PS2_REIM_WATER_HIST", 0.85f);
-    WA.sky = lt_envf("PS2_REIM_WATER_SKY", 0.6f);
+    WA.sky = lt_envf("PS2_REIM_WATER_SKY", 0.4f);
     WA.wmax = lt_envf("PS2_REIM_WATER_MAX", 0.8f);
 }
 /* this frame takes reflections (PS2_REIM_X=32768: A off, B on) */
