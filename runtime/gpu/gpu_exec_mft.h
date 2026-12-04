@@ -141,8 +141,10 @@ static void mft_target_free(int id) { if (id > 0 && id <= MAX_TARGETS) mft_surf_
 static void vf_release(void);            /* (r8-perf) */
 static void lm_release(void);
 static void light_release(void);    /* (light) gpu_light.h */
+static void hd_release(void);       /* (hudhd) */
 static void mft_release(void) {
     light_release();
+    hd_release();
     vf_release();
     lm_release();
     for (int i = 0; i <= MAX_TARGETS; i++) mft_surf_free(&MT[i]);
@@ -1951,9 +1953,101 @@ static int mft_shadow(const gpu_front_frame_data* fd, const mft_shp* q, uint32_t
     return 1;
 }
 
+/* (hudhd) the 2D layer's edges anti-aliased at the output resolution. Phase B draws the game's HUD / menus / text at one
+ * sample per output pixel: vector shapes and the font come out with stair-stepped edges at 1440p (the PS2's TV hid them).
+ * At the frame's first HUD draw of phase B the target's picture (the resolved 3D, lit) is copied (HD.bg); at the PRESENT
+ * a pass (mft.hlsl ps_mft_hudaa) runs FXAA where the 2D added an edge - the local contrast of the picture rose above the
+ * 3D's at that place - and the presenter shows that picture (the target keeps its own: the game may read it). Pixels the
+ * 2D left alone and fades over the whole screen (no new edge) are copied unchanged. Off with the HD rules
+ * (PS2_HUDHD=0, look = retro) or alone with PS2_HUDHD_AA=0; a post pass on the target after the copy (motion blur) skips
+ * it for that frame. */
+static struct {
+    ID3D11Texture2D *bg, *out;
+    ID3D11ShaderResourceView *bg_srv, *out_srv;
+    ID3D11RenderTargetView* out_rtv;
+    int w, h;
+    int id;                              /* the target whose picture was copied this frame (0: none) */
+    int post;                            /* post passes on it after the copy */
+    uint64_t frames, copies;             /* (statistics) */
+} HD;
+
+static int hd_aa_on(void) {
+    static int env = -2;
+    if (env == -2) { const char* e = getenv("PS2_HUDHD_AA"); env = e && *e ? *e != '0' : -1; }
+    return hudhd_on() && env != 0;
+}
+
+static void hd_release(void) {
+    GPU_RELEASE(HD.bg_srv); GPU_RELEASE(HD.bg); GPU_RELEASE(HD.out_srv); GPU_RELEASE(HD.out_rtv); GPU_RELEASE(HD.out);
+    HD.w = HD.h = 0;
+    HD.id = 0;
+}
+
+static int hd_surf(int w, int h) {
+    if (HD.bg && HD.w == w && HD.h == h) return 1;
+    GPU_RELEASE(HD.bg_srv); GPU_RELEASE(HD.bg); GPU_RELEASE(HD.out_srv); GPU_RELEASE(HD.out_rtv); GPU_RELEASE(HD.out);
+    HD.w = HD.h = 0;
+    HD.bg = mtex(w, h, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE |
+                 D3D11_BIND_UNORDERED_ACCESS);   /* (the pictures' own description: CopyResource needs it) */
+    HD.out = mtex(w, h, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE |
+                  D3D11_BIND_UNORDERED_ACCESS);
+    HD.bg_srv = HD.bg ? msrv(HD.bg, 0, DXGI_FORMAT_R8G8B8A8_UNORM) : NULL;
+    HD.out_srv = HD.out ? msrv(HD.out, 0, DXGI_FORMAT_R8G8B8A8_UNORM) : NULL;
+    HD.out_rtv = HD.out ? mrtv(HD.out, 0) : NULL;
+    if (!HD.bg_srv || !HD.out_srv || !HD.out_rtv) {
+        GPU_RELEASE(HD.bg_srv); GPU_RELEASE(HD.bg); GPU_RELEASE(HD.out_srv); GPU_RELEASE(HD.out_rtv); GPU_RELEASE(HD.out);
+        return 0;
+    }
+    HD.w = w; HD.h = h;
+    return 1;
+}
+
+/* before a phase-B draw: the first HUD draw on a display target copies its picture (the 3D under the 2D) */
+static void hd_note_draw(const gpu_fop_draw* d) {
+    if (!M.phase || !d->ct || !mft_disp(d->ct)) return;
+    if (HD.id == d->ct && mft_post_cand(d)) { HD.post++; return; }
+    if (HD.id || !(d->feat & GPU_DF_HUD) || !hd_aa_on()) return;
+    mtarget* m = &MT[d->ct];
+    if (m->depth || !mft_need(d->ct, MT_PIC) || !m->pic || !hd_surf(m->pw, m->ph)) return;
+    unbind_all();
+    M.bound = 0;
+    ID3D11DeviceContext_CopyResource(gpu_rt.ctx, (ID3D11Resource*)HD.bg, (ID3D11Resource*)m->pic);
+    gpu_rt.n_copies++;
+    HD.id = d->ct;
+    HD.copies++;
+}
+
+/* at the PRESENT of target id's picture (w x h): the anti-aliased picture, or NULL */
+static ID3D11Texture2D* hd_aa(int id, int w, int h) {
+    if (!HD.id || HD.id != id || HD.post || !hd_aa_on() || HD.w < w || HD.h < h) return NULL;
+    mtarget* m = &MT[id];
+    int pc = PR.cur;
+    prof_mark(PR_MFT_RES);
+    unbind_all();
+    mft_bind_raw(HD.out_rtv, NULL);
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 15, 1, &HD.bg_srv);   /* (mft.hlsl m_hdbg, m_tex) */
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 18, 1, &m->psrv);
+    ID3D11SamplerState* s = mft_sampler();
+    ID3D11DeviceContext_PSSetSamplers(gpu_rt.ctx, 0, 1, &s);
+    mft_src(1.0f, 1.0f, 0.0f, 0.0f, m->pw, m->ph);
+    set_depth(X.ds_off);
+    set_blend(blend_state(BL_OFF, 15));
+    float r[4] = { 0.0f, 0.0f, (float)w, (float)h };
+    mft_quad(r, GPU_SH_ps_mft_hudaa);
+    ID3D11ShaderResourceView* none = NULL;
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 15, 1, &none);
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 18, 1, &none);
+    unbind_all();
+    M.bound = 0;
+    prof_mark(pc);
+    HD.frames++;
+    return HD.out;
+}
+
 /* (hudhd, diagnostics) PS2_HUDHD_SHOT=<dir>:<from>:<n>:<every>: modern frames' pictures (output resolution, before the
  * presenter) of VBlanks from, from + every, ... (n of them) as <dir>/mft_<vblank>.png; blocking read-backs */
-extern void debug_write_png(const char* path, const uint32_t* bgrx, int w, int h, int stride) __attribute__((weak));
+void debug_write_png(const char* path, const uint32_t* bgrx, int w, int h, int stride);   /* debug.c (not weak: a weak
+                                         reference resolved to NULL in this link - PS2_PRESENT_DUMP writes nothing either) */
 static void hudhd_shot(ID3D11Texture2D* tex, int w, int h, uint32_t vb) {
     static int init, n, every = 1, done;
     static unsigned from;
@@ -1970,7 +2064,8 @@ static void hudhd_shot(ID3D11Texture2D* tex, int w, int h, uint32_t vb) {
         }
         if (every < 1) every = 1;
     }
-    if (done >= n || !debug_write_png || vb < from || (vb - from) % (unsigned)every) return;
+    if (done >= n || vb < from) return;
+    from = vb + (unsigned)every;         /* (the first modern frame at or after each target: VBlanks can be skipped) */
     D3D11_TEXTURE2D_DESC td;
     ID3D11Texture2D_GetDesc(tex, &td);
     td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1; td.SampleDesc.Count = 1; td.SampleDesc.Quality = 0;
@@ -2022,8 +2117,9 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     mtarget* m = &MT[id];
     if (M.mv_view) mft_mv_view(id);
     int w = M.ow < m->pw ? M.ow : m->pw, h = M.oh < m->ph ? M.oh : m->ph;
-    gpu_present_mft_picture(m->pic, w, h, (uint32_t)di->priv[15]);
-    hudhd_shot(m->pic, w, h, fd->vblank);
+    ID3D11Texture2D* aa = hd_aa(id, w, h);   /* (hudhd) the 2D's edges anti-aliased */
+    gpu_present_mft_picture(aa ? aa : m->pic, w, h, (uint32_t)di->priv[15]);
+    hudhd_shot(aa ? aa : m->pic, w, h, fd->vblank);
     if (di->rb && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u MFT picture %dx%d read back", fd->vblank, w, h);
     if (di->rb) gpu_present_readback((gpu_readback*)di->rb);
     gpu_rt.cur_vblank_ms = di->vblank_ms;
@@ -2326,6 +2422,7 @@ static int mft_op(const gpu_front_frame_data* fd, size_t pos, uint32_t slot, siz
         int disp = mft_disp(d->ct) || (d->zt && mft_disp(d->zt)) || (d->tex && mft_disp(d->tex));
         if (!disp) return 0;
         *slots = draw_slots(d, 1);
+        if (M.phase) hd_note_draw(d);    /* (hudhd) the 3D under the 2D, for the 2D's edge anti-aliasing */
         if (PR.on > 0) {
             int zo = d->zt && (d->depth >> 1) != 0;
             prof_mark(d->cls == GPU_PC_TRI ? ((d->feat & GPU_DF_PART) ? PR_PART : zo ? PR_FF_FAST_Z : PR_FF_FAST)
@@ -2404,6 +2501,7 @@ static int mft_frame_begin(const gpu_front_frame_data* fd) {
         M.grid_run = 0;
         M.grid_off = 0;
         M.frames++;
+        if (!M.phase) { HD.id = 0; HD.post = 0; }   /* (hudhd; a VBlank continuing phase B keeps the 3D picture copied) */
         lm_plan(fd);                     /* (r8-perf) */
     } else {
         if (fd->vblank % 30 == 0 && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u grid frame (%s)", fd->vblank, mw_names[M.why_last]);
@@ -2427,6 +2525,8 @@ static int mft_frame_begin(const gpu_front_frame_data* fd) {
                  (unsigned long long)M.draws, (unsigned long long)M.svols, (int)ceilf(M.gw * M.rsx), (int)ceilf(M.gh * M.rsy),
                  M.ow, M.oh, M.n);
         gpu_log("%s", line);
+        gpu_log("mft: 2D edge anti-aliasing (hudhd) in %llu frames (%llu pictures copied)", (unsigned long long)HD.frames,
+                (unsigned long long)HD.copies);
         gpu_log("mft: triangle draws %llu: decoded textures %llu, untextured %llu, LOD %llu, slow records %llu",
                 (unsigned long long)M.tri_n[0], (unsigned long long)M.tri_n[1], (unsigned long long)M.tri_n[2],
                 (unsigned long long)M.tri_n[3], (unsigned long long)M.tri_n[4]);

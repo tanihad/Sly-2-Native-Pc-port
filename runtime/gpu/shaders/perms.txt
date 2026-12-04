@@ -248,6 +248,7 @@ ps_mft_zfill        mft.hlsl            ps_mft_zfill      ps_5_0    PRIM=9
 ps_mft_copy         mft.hlsl            ps_mft_copy       ps_5_0    PRIM=9
 ps_mft_upscale      mft.hlsl            ps_mft_upscale    ps_5_0    PRIM=9
 ps_mft_mvview       mft.hlsl            ps_mft_mvview     ps_5_0    PRIM=9
+ps_mft_hudaa        mft.hlsl            ps_mft_hudaa      ps_5_0    PRIM=9
 ps_mft_zfrom        mft.hlsl            ps_mft_zfrom      ps_5_0    PRIM=9
 ps_mft_zto1         mft.hlsl            ps_mft_zto        ps_5_0    PRIM=9 MS=1
 ps_mft_zto0         mft.hlsl            ps_mft_zto        ps_5_0    PRIM=9 MS=0

@@ -806,6 +806,11 @@ static uint32_t build_constants(const gpu_front_frame_data* fd, int ref) {
     }
     memset(cb_cpu, 0, DRAW_CB_BYTES);
     uint32_t i = 1, hd = hudhd_on() ? 8u : 0u;
+    {
+        static int dbg = -1;             /* (hudhd) PS2_HUDHD_DBG=1: what the HD rules read shows magenta (green: nearest) */
+        if (dbg < 0) { const char* e = getenv("PS2_HUDHD_DBG"); dbg = e && *e == '1'; }
+        if (hd && dbg) hd |= 16u;
+    }
     for (size_t pos = 0; pos + sizeof(gpu_fop) <= fd->cmd_bytes;) {
         const gpu_fop* h = (const gpu_fop*)(fd->cmd + pos);
         if (!h->size) break;

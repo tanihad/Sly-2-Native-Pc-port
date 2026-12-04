@@ -8,21 +8,34 @@ low-res native pixels stretched; every look (Retro: see notes/settings.md), env 
 ## Done
 - (start) git/clang from main's tools (main's scripts\env.ps1, then cd worktree); worktree tools\ is empty.
 - Baseline exe build\base\sly2.exe (+ gpu_shaders.h) = 51d47d9.
-- scripts\hud_shots.ps1: owner's settings, warp scenario, dumps VBlanks At + k*Every into build\hudshots\<Name>.
-- Diagnostic PS2_HUDHD_LOG=1 (gpu_front.c hudhd_log): one line per new kind of HUD-hinted primitive.
+- scripts\hud_shots.ps1: owner's settings, warp scenario; mft_<vb>.png (PS2_HUDHD_SHOT, modern frames as presented) or
+  -Grid (frame dumps) into build\hudshots\<Name>.
+- Diagnostics: PS2_HUDHD_LOG=1 (gpu_front.c hudhd_log: one line per new kind of HUD-hinted primitive; MFT present /
+  grid-frame lines), PS2_HUDHD_DBG=1 (what the HD rules read is magenta), PS2_HUDHD_SHOT=<dir>:<from>:<n>:<every>.
+- Implementation v1 (345bfa2+): DF_HUDHD draw flag (gpu_exec.c hudhd_on: gfx.c look != retro, PS2_HUDHD=0|1 wins);
+  gs.hlsl: HUD-hinted sprites take U/V per sample (grid samples != 0, MFT phase B via g_hsub), bilinear vram textures
+  through tex_hd (Catmull-Rom 4x4 clamped to the 2x2 range); mft.hlsl mft_tri_frag + ps_mft_q the same.
 
 ## In progress
-- Captures: HUD counters (L3), pause, title at 1440p; why the dumped frames are grid frames.
+- A/B game pictures (hud_new/off, pause_new/off) to judge v1.
 
 ## Next
-1. Decide the fix from the captures (sprites single-rate / grid frames / textures).
-2. Implement with a kill switch; gates; notes; report.
+1. Judge v1; the gameplay HUD is vector - its look at 1440p is about edges (aliasing), see Findings.
+2. Gates, notes (d3d11-renderer.md section), report.
 
 ## Findings / traps
 - PS2_DUMP_FRAMES read-back slots hold 1024*1024*s*kx pixels (s = run scale): with the governor at 1x (GPU shared by
   other jobs) a 2560x1440 MFT picture does not fit -> the dump is the native picture (796x448). Use PS2_GS_GOVERNOR=0.
-- The GPU is shared (91 % busy from other jobs): the game runs below real time; hud_shots' watchdog = 2x + 30 s.
-- Pad script "+N" is relative to the previous token (after -Play's cross: "+1100:l3:10" ~ VBlank 5440 in ep3).
+  Even then dumped VBlanks of modern frames came out as grid pictures ("MFT frame shows the grid (truth 0)"): use
+  PS2_HUDHD_SHOT for modern frames.
+- The GPU is shared (91-100 % busy from other jobs): the game runs at ~half speed; the title appears between VBlank
+  ~2300 and ~3800 - shot windows must be wide (hud_shots -At 4600 -Count 14 -Every 160).
+- Pad script "+N" is relative to the previous token. An empty -Env '' through powershell -File breaks the call.
 - `(int compare) << 49` is UB (clang dropped the code): cast to uint64_t first.
-- The gameplay HUD (health blob, Sly head, meters) is mostly UNTEXTURED triangles (vector art, cls 0 tme 0): already
-  resolution-independent on the grid and in MFT phase B.
+- The 2D layer's primitives (PS2_HUDHD_LOG census): gameplay HUD (ep3 hub, health, L3 counters, Binocucom) = only
+  UNTEXTURED triangles + line pixels (vector art; ws_ep3_hud corpus replay: no textured or sprite 2D at all). Pause
+  and title: + the title logo (256x128 PSMT8, bilinear, STQ triangles: soft at 2.7x) + flat sprites. Text is the
+  game's vector font (stencil triangles + cover). So most of the 2D is already resolution-independent; at 1440p its
+  edges are aliased (MFT phase B: 1 sample per output pixel; grid 4x: 5 x 8 samples, downsampled 1792 -> 1440 rows).
+- gs_replay --game with HD on/off/DBG: game-pic-hash identical on ws_ep3_hud, ws_museum169, pause_save, thiefnet,
+  fix-perf title (no textured/sprite HUD-hinted primitives there; gpu-C recordings predate the hints).

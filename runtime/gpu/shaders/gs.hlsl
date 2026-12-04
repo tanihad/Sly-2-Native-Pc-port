@@ -59,6 +59,7 @@ static uint rec_first;                   // byte offset of the draw's first reco
 static uint draw_flags;                  // 1: colour target bound (u0), 2: depth target bound (u1), 4 no early Z bound,
                                          // 8 (hudhd) DF_HUDHD: the 2D layer's HD rules (gs_frag, tex_hd) are on
 #define DF_HUDHD 8u
+#define DF_HUDHD_DBG 16u                 // (hudhd, PS2_HUDHD_DBG=1) texels the HD rules read are magenta (coverage)
 static uint kx, ky;                      // samples per native pixel of the bound targets
 static float2 ndc_scale, ndc_bias;       // NDC = d3d pixel * scale + bias (power-of-two viewport: exact)
 static uint vkx, vky;                    // texture view target samples
@@ -1083,7 +1084,8 @@ bool gs_frag(float4 pos, uint irec, float3 istq, uint prim, out Frag f, out St s
         // (hudhd) the 2D layer's vram textures at the sample's own position (sample 0 of the grid stays native)
         bool hd = (draw_flags & DF_HUDHD) != 0u && (g_hsub_on || !s0) && !one_to_one && tk < TK_VIEW_C32 && hud_prim(f.state);
         if (hd && uvf) { f.U = (int)floor(f.uf); f.V = (int)floor(f.vf); }   // (sprites: nearest reads per sample too)
-        if (hd && hd_bilinear(st, f.lq)) t = tex_hd(st, uvf ? f.uf : (float)f.U, uvf ? f.vf : (float)f.V);
+        if (hd && (draw_flags & DF_HUDHD_DBG) != 0u) t = hd_bilinear(st, f.lq) ? 0xFFFF00FFu : 0xFF00FF00u;   // (coverage)
+        else if (hd && hd_bilinear(st, f.lq)) t = tex_hd(st, uvf ? f.uf : (float)f.U, uvf ? f.vf : (float)f.V);
         else
 #if !SPEC_NOVIEW && !SPEC_NOHIRES
         if ((tk == 3u || tk == 4u) && !one_to_one && !g_vself && !s0 && (vkx > 1u || vky > 1u) && (st.tlev & 3u) != 3u &&

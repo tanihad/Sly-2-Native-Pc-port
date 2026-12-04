@@ -156,7 +156,7 @@ bool mft_tri_frag(float4 pos, float3 istq, uint prim, uint sidx, out Frag f, out
     // (hudhd) the 2D layer's bilinear vram textures through gs.hlsl tex_hd (phase B: every fragment is an output pixel)
     if (tme && (st.tlev & 3u) != 0u && (draw_flags & DF_HUDHD) != 0u && (st.texsrc & 0xFFu) < TK_VIEW_C32 && hud_prim(sidx) &&
         hd_bilinear(st, f.lq)) {
-        col = tfx((st.flags >> 2) & 3u, (st.flags & SF_TCC) != 0u, col, tex_hd(st, hu, hv));
+        col = tfx((st.flags >> 2) & 3u, (st.flags & SF_TCC) != 0u, col, (draw_flags & DF_HUDHD_DBG) != 0u ? 0xFFFF00FFu : tex_hd(st, hu, hv));
     } else
     if (tme && (st.tlev & 3u) != 0u) {
 #if ETEX
@@ -516,6 +516,106 @@ float4 ps_mft_upscale(float4 pos : SV_Position) : SV_Target {
     float4 a = m_tex.SampleLevel(m_lin, c, 0.0), b = m_tex.SampleLevel(m_lin, c + float2(m_src2.z, 0.0), 0.0);
     float4 d = m_tex.SampleLevel(m_lin, c + float2(0.0, m_src2.w), 0.0), e = m_tex.SampleLevel(m_lin, c + m_src2.zw, 0.0);
     return clamp(r, min(min(a, b), min(d, e)), max(max(a, b), max(d, e)));
+}
+// (hudhd) the 2D layer's edges anti-aliased (gpu_exec_mft.h hd_aa): m_tex = the picture after the HUD, m_hdbg = the same
+// picture before the frame's first HUD draw (the 3D). Where the 2D added an edge - in the 3 x 3 around the pixel something
+// changed and the luma range rose above the 3D's - FXAA (3.11, quality preset 12) smooths it; everything else is the
+// picture's own pixel, unchanged (a fade over the whole screen lowers the range: untouched).
+Texture2D<float4> m_hdbg : register(t15);
+float hd_luma(float4 c) { return dot(c.rgb, float3(0.299, 0.587, 0.114)); }
+float hd_lumaat(float2 uv) { return hd_luma(m_tex.SampleLevel(m_lin, uv, 0.0)); }
+float4 ps_mft_hudaa(float4 pos : SV_Position) : SV_Target {
+    int2 P = int2(pos.xy), mx = int2(m_src2.xy) - 1;
+    float4 cM = m_tex.Load(int3(P, 0));
+    bool changed = false;
+    float lo = 1.0, hi = 0.0, blo = 1.0, bhi = 0.0;
+    [unroll] for (int j = -1; j <= 1; j++)
+        [unroll] for (int i = -1; i <= 1; i++) {
+            int2 q = clamp(P + int2(i, j), int2(0, 0), mx);
+            float4 a = m_tex.Load(int3(q, 0)), b = m_hdbg.Load(int3(q, 0));
+            changed = changed || any(a.rgb != b.rgb);
+            float la = hd_luma(a), lb = hd_luma(b);
+            lo = min(lo, la); hi = max(hi, la); blo = min(blo, lb); bhi = max(bhi, lb);
+        }
+    if (!changed || (hi - lo) - (bhi - blo) < 0.03) return cM;
+    // ---- FXAA 3.11 (quality), on the picture: edge threshold 0.125, minimum 0.0312, subpixel 0.5 ----
+    float2 rcp = m_src2.zw, uv = (float2(P) + 0.5) * rcp;
+    float lumaM = hd_luma(cM);
+    float lumaS = hd_luma(m_tex.Load(int3(clamp(P + int2(0, 1), int2(0, 0), mx), 0)));
+    float lumaE = hd_luma(m_tex.Load(int3(clamp(P + int2(1, 0), int2(0, 0), mx), 0)));
+    float lumaN = hd_luma(m_tex.Load(int3(clamp(P + int2(0, -1), int2(0, 0), mx), 0)));
+    float lumaW = hd_luma(m_tex.Load(int3(clamp(P + int2(-1, 0), int2(0, 0), mx), 0)));
+    float rangeMax = max(max(lumaN, lumaW), max(max(lumaE, lumaS), lumaM));
+    float rangeMin = min(min(lumaN, lumaW), min(min(lumaE, lumaS), lumaM));
+    float range = rangeMax - rangeMin;
+    if (range < max(0.0312, rangeMax * 0.125)) return cM;
+    float lumaNW = hd_luma(m_tex.Load(int3(clamp(P + int2(-1, -1), int2(0, 0), mx), 0)));
+    float lumaSE = hd_luma(m_tex.Load(int3(clamp(P + int2(1, 1), int2(0, 0), mx), 0)));
+    float lumaNE = hd_luma(m_tex.Load(int3(clamp(P + int2(1, -1), int2(0, 0), mx), 0)));
+    float lumaSW = hd_luma(m_tex.Load(int3(clamp(P + int2(-1, 1), int2(0, 0), mx), 0)));
+    float lumaNS = lumaN + lumaS, lumaWE = lumaW + lumaE;
+    float subpixRcpRange = 1.0 / range;
+    float subpixNSWE = lumaNS + lumaWE;
+    float edgeHorz1 = -2.0 * lumaM + lumaNS, edgeVert1 = -2.0 * lumaM + lumaWE;
+    float lumaNESE = lumaNE + lumaSE, lumaNWNE = lumaNW + lumaNE;
+    float edgeHorz2 = -2.0 * lumaE + lumaNESE, edgeVert2 = -2.0 * lumaN + lumaNWNE;
+    float lumaNWSW = lumaNW + lumaSW, lumaSWSE = lumaSW + lumaSE;
+    float edgeHorz4 = abs(edgeHorz1) * 2.0 + abs(edgeHorz2), edgeVert4 = abs(edgeVert1) * 2.0 + abs(edgeVert2);
+    float edgeHorz3 = -2.0 * lumaW + lumaNWSW, edgeVert3 = -2.0 * lumaS + lumaSWSE;
+    float edgeHorz = abs(edgeHorz3) + edgeHorz4, edgeVert = abs(edgeVert3) + edgeVert4;
+    float subpixNWSWNESE = lumaNWSW + lumaNESE;
+    float lengthSign = rcp.x;
+    bool horzSpan = edgeHorz >= edgeVert;
+    float subpixA = subpixNSWE * 2.0 + subpixNWSWNESE;
+    if (!horzSpan) { lumaN = lumaW; lumaS = lumaE; }
+    if (horzSpan) lengthSign = rcp.y;
+    float subpixB = subpixA * (1.0 / 12.0) - lumaM;
+    float gradientN = lumaN - lumaM, gradientS = lumaS - lumaM;
+    float lumaNN = lumaN + lumaM, lumaSS = lumaS + lumaM;
+    bool pairN = abs(gradientN) >= abs(gradientS);
+    float gradient = max(abs(gradientN), abs(gradientS));
+    if (pairN) lengthSign = -lengthSign;
+    float subpixC = saturate(abs(subpixB) * subpixRcpRange);
+    float2 posB = uv;
+    float2 offNP = horzSpan ? float2(rcp.x, 0.0) : float2(0.0, rcp.y);
+    if (!horzSpan) posB.x += lengthSign * 0.5;
+    if (horzSpan) posB.y += lengthSign * 0.5;
+    float2 posN = posB - offNP, posP = posB + offNP;
+    float subpixD = -2.0 * subpixC + 3.0;
+    float lumaEndN = hd_lumaat(posN);
+    float subpixE = subpixC * subpixC;
+    float lumaEndP = hd_lumaat(posP);
+    if (!pairN) lumaNN = lumaSS;
+    float gradientScaled = gradient * 0.25;
+    float lumaMM = lumaM - lumaNN * 0.5;
+    float subpixF = subpixD * subpixE;
+    bool lumaMLTZero = lumaMM < 0.0;
+    lumaEndN -= lumaNN * 0.5;
+    lumaEndP -= lumaNN * 0.5;
+    bool doneN = abs(lumaEndN) >= gradientScaled, doneP = abs(lumaEndP) >= gradientScaled;
+    if (!doneN) posN -= offNP;
+    if (!doneP) posP += offNP;
+    static const float steps[10] = { 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 4.0, 8.0 };
+    [loop] for (uint k = 0u; k < 10u && !(doneN && doneP); k++) {
+        if (!doneN) { lumaEndN = hd_lumaat(posN) - lumaNN * 0.5; doneN = abs(lumaEndN) >= gradientScaled; }
+        if (!doneP) { lumaEndP = hd_lumaat(posP) - lumaNN * 0.5; doneP = abs(lumaEndP) >= gradientScaled; }
+        if (!doneN) posN -= offNP * steps[k];
+        if (!doneP) posP += offNP * steps[k];
+    }
+    float dstN = horzSpan ? uv.x - posN.x : uv.y - posN.y;
+    float dstP = horzSpan ? posP.x - uv.x : posP.y - uv.y;
+    bool goodSpanN = (lumaEndN < 0.0) != lumaMLTZero, goodSpanP = (lumaEndP < 0.0) != lumaMLTZero;
+    float spanLengthRcp = 1.0 / (dstP + dstN);
+    bool directionN = dstN < dstP;
+    float dst = min(dstN, dstP);
+    bool goodSpan = directionN ? goodSpanN : goodSpanP;
+    float subpixG = subpixF * subpixF;
+    float pixelOffset = dst * -spanLengthRcp + 0.5;
+    float subpixH = subpixG * 0.5;
+    float pixelOffsetSubpix = max(goodSpan ? pixelOffset : 0.0, subpixH);
+    if (!horzSpan) uv.x += pixelOffsetSubpix * lengthSign;
+    if (horzSpan) uv.y += pixelOffsetSubpix * lengthSign;
+    return float4(m_tex.SampleLevel(m_lin, uv, 0.0).rgb, cM.a);
 }
 // (diagnostics, PS2_MFT_MV_VIEW=1) the motion vectors over the picture: 0.5 grey = none, red / green = x / y (16 px per 0.5)
 float4 ps_mft_mvview(float4 pos : SV_Position) : SV_Target {
