@@ -142,12 +142,14 @@ static void hm_snap(hm_seg* s) {
     int ct = s->ct;
     mtarget* c = &MT[ct];
     if (!s->nr || !c->ms || !mft_need(ct, MT_PIC) || !c->pic) return;
+    int pc = PR.cur;
+    prof_mark(PR_HDR);
     if (!HM.snap[ct] || HM.sw[ct] != c->pw || HM.sh[ct] != c->ph) {
         GPU_RELEASE(HM.snap_srv[ct]); GPU_RELEASE(HM.snap[ct]);
         HM.sw[ct] = HM.sh[ct] = 0;
         HM.snap[ct] = mtex(c->pw, c->ph, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D11_BIND_SHADER_RESOURCE);
         HM.snap_srv[ct] = HM.snap[ct] ? msrv(HM.snap[ct], 0, DXGI_FORMAT_R8G8B8A8_UNORM) : NULL;
-        if (!HM.snap_srv[ct]) { GPU_RELEASE(HM.snap[ct]); return; }
+        if (!HM.snap_srv[ct]) { GPU_RELEASE(HM.snap[ct]); prof_mark(pc); return; }
         HM.sw[ct] = c->pw;
         HM.sh[ct] = c->ph;
     }
@@ -162,6 +164,7 @@ static void hm_snap(hm_seg* s) {
         gpu_rt.n_copies++;
     }
     s->snapped = 1;
+    prof_mark(pc);
 }
 
 static int hm_mask_tex(int ct) {
@@ -188,6 +191,8 @@ static void hm_mask(hm_seg* s) {
     int ct = s->ct;
     mtarget* c = &MT[ct];
     if (!s->snapped || !c->ms || !mft_need(ct, MT_PIC) || !c->psrv || !hm_mask_tex(ct)) return;
+    int pc = PR.cur;
+    prof_mark(PR_HDR);
     static const float zero[4] = { 0, 0, 0, 0 };
     if (HM.ok[ct] != HM.list) ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, HM.mask_rtv[ct], zero);
     unbind_all();
@@ -214,6 +219,7 @@ static void hm_mask(hm_seg* s) {
     ID3D11DeviceContext_OMSetRenderTargets(gpu_rt.ctx, 1, &nr, NULL);
     hm_rebind();
     HM.ok[ct] = HM.list;
+    prof_mark(pc);
 }
 
 /* (mft_op) before op pos runs: a segment's snapshot / mask point */
