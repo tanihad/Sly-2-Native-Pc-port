@@ -176,7 +176,7 @@ static void re_env(void) {
     RE.blsep = (int)lt_envf("PS2_REIM_BLSEP", 0.0f);
     e = getenv("PS2_REIM_SC_CAST"); RE.sc_cast = !(e && *e == '0');   /* (3) the static world's casters shadow (the cache read;
                                                                           (charshadow) on by default - the owner's decision) */
-    RE.char_k = lt_envf("PS2_REIM_CHAR_SH", 0.25f);   /* (charshadow) characters in world shadows: at most this much darker */
+    RE.char_k = lt_envf("PS2_REIM_CHAR_SH", 0.20f);   /* (charshadow) characters in world shadows: at most this much darker */
     if (RE.char_k < 0.0f) RE.char_k = 0.0f;
     if (RE.char_k > 0.6f) RE.char_k = 0.6f;
     RE.night = lt_envf("PS2_REIM_NIGHT", -1.0f);     /* (tests: 0 day .. 1 night; default from the picture) */

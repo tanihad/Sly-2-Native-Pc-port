@@ -10,6 +10,8 @@ no self-shadowing, no extra flicker. Faithful / Retro shaders byte-identical to 
 - git / clang: dot-source C:\Users\tanih\Projects\sly2-decomp\scripts\env.ps1 (the worktree's tools\ is empty).
 - build: `& <main>\.venv\Scripts\python.exe scripts\build_game.py --release --out <wt>\build\rel`.
 - build\models\x4plus.bin copied from main; build\reimagine\texcache empty (main's is empty too).
+- Local helpers (not committed): build\charshadow\tools\title.ps1 (intro runs), trees.ps1 (ep2 trees path),
+  lum.ps1 (trees path DBG=11 + charlum, frames deleted), lumcmp.ps1 (two charlum outputs frame by frame).
 
 ## Done
 - Baseline 0a679ce: build\charshadow\base\sly2.exe + gpu_shaders.h (shader block compare: build\charshadow\shcmp.py).
@@ -19,15 +21,27 @@ no self-shadowing, no extra flicker. Faithful / Retro shaders byte-identical to 
   char off, composite caps the characters' darkening at r_v3c.y, DBG=11 (picture on game-lit, magenta elsewhere).
   Shader compare: only the 9 REIM shaders differ.
 - scripts/charlum.c (build\charlum.exe): mean luma of non-magenta pixels (DBG=11) or of a ref-dark silhouette.
-- build\charshadow\tools\title.ps1: intro runs (copy of shadows' helper).
+- (paused by the owner 2026-12-03, resumed 2026-12-04; no leftover processes.)
+- 70995c0: DBG=11 binds t29 in the composite (it was magenta everywhere).
+- Shadow gate base (0a679ce), 3 runs: B world 0.048 / 0.056 / 0.042 per 1000 (0.462x median), stacked 0.34 %,
+  char-light B 1.043 / 1.13 / 1.269 (median 1.13, 0.74x). PASS.
+- v1 (k 0.25, gw mask weight), 3 runs: B world 0.037 / 0.054 / 0.092 (run 3 took another path: A stacked 3 %, motion
+  0.787 - 4 games at once), char B 1.113 / 1.103 / 0.955 (0.66x). PASS. Rerun the final gate alone.
+- Intro (Faithful dark mask, rect 800,250 700x800 @1440p): VBlank 3100 faith 8.9 / main 18.0 / v1 16.5; darkest
+  (3150) 7.6 / 12.6 / 10.9 (static casting darkens the museum a little; Sly is not game-lit there).
+- Trees lum v1 (off = CHAR_SH=0 SC_CAST=0 vs default): shadowed frames (517 of 811) 58.5 -> 46.7 (0.79), lowest 0.662,
+  darkest 36.6 -> 28.3; unshadowed 59.6 -> 62.4 (exposure rises with static casting). Lowest too low: half-masked
+  pixels (blurred sh.w) took the world's full shadow -> fce789b (v2): gc = saturate(2 gw).
+- run_tests + 28 unit suites green on v1 (runtime code since: shader only).
 
 ## In progress
-- shadow gate -Runs 3 on base (Tag base); intro runs (faith/base/new, VBlank 2750..3250 every 50).
+- v2 lum runs k 0.25 (on25) and 0.2 (on20).
 
 ## Next
-1. Shadow gate on new; Sly luminance trees path (DBG=11, main-equivalent = CHAR_SH=0 SC_CAST=0 vs default).
-2. Tune CHAR_SH; consider the tent PCF for the static cache.
-3. Cost: in-run A/B PS2_REIM_X=16512 (128 static casting + 16384 chars), PS2_GPU_PROF=1.
-4. Full gates, notes, complete.
+1. Pick k; final gate alone (3 runs); consider the tent PCF for the static cache only if the gate asks for it.
+2. Cost: in-run A/B PS2_REIM_X=16512 (128 static casting + 16384 chars), PS2_GPU_PROF=1, alone.
+3. Full gates (gpu_diff_all, m9_exact S1+S3 -Game, r2_sweep F+R, stability warm+cold, gfx_stress -Cold), notes.
 
 ## Findings / traps
+- `rd` is a PowerShell alias of Remove-Item: a helper function named rd deleted its input files.
+- The 4 game runs at once let one gate run take another path (A numbers differ too): judge gates run alone.
