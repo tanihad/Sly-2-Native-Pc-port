@@ -749,10 +749,12 @@ _Static_assert(sizeof(draw_consts) == DRAW_CB_BYTES, "per-draw constants are one
  * look); PS2_HUDHD=0|1 wins (A/B) */
 static volatile LONG hudhd_cfg = 1;
 void gpu_hudhd_config(int on) { InterlockedExchange(&hudhd_cfg, on ? 1 : 0); }
+static int r8p_on(int f);
+#define R8P_HUDHD_BIT 16384              /* (in-run A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=16384 - off in A phases, on in B) */
 static int hudhd_on(void) {
     static int env = -2;
     if (env == -2) { const char* e = getenv("PS2_HUDHD"); env = e && *e ? *e != '0' : -1; }
-    return env >= 0 ? env : hudhd_cfg > 0;
+    return (env >= 0 ? env : hudhd_cfg > 0) && r8p_on(R8P_HUDHD_BIT);
 }
 
 static uint8_t* cb_cpu;
@@ -1286,7 +1288,8 @@ enum { R8P_R2BATCH = 1, R8P_LINEPIX = 2, R8P_SHADOW = 4, R8P_RESOLVE = 8, R8P_R2
        R8P_REIM = 1024 /* (reimagine) Reimagined lighting: PS2_GPU_AB_R8=1024 compares Faithful / Reimagined in one run */,
        R8P_REIMFIX = 2048 /* (reimagine) its stability fixes: PS2_GPU_AB_R8=2048 compares 0.1.1207 / fixed shadows in one run */,
        R8P_REIMX = 4096 /* (reimagine2) experiments: PS2_REIM_X=<mask> PS2_GPU_AB_R8=4096: those off in A, on in B */,
-       R8P_TEXBC = 8192 /* (tex-opt) PS2_TEX_BC7=2: the AI images' BC7 copies sampled in B phases (PS2_GPU_AB_R8=8192) */ };
+       R8P_TEXBC = 8192 /* (tex-opt) PS2_TEX_BC7=2: the AI images' BC7 copies sampled in B phases (PS2_GPU_AB_R8=8192) */,
+       R8P_HUDHD = R8P_HUDHD_BIT /* (hudhd) the sharp 2D layer: PS2_GPU_AB_R8=16384 */ };
 static int r8p_mask = -1;                /* PS2_R8P=<mask>: the features on (default all) */
 static int r8p_off_mask;                 /* (PS2_R8P_VERIFY: the original way's second run) */
 static int r8p_mask_has(int f) {         /* (the feature is enabled at all: PS2_R8P) */
