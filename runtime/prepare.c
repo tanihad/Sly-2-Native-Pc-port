@@ -62,16 +62,19 @@ static void pdirs(void) {
     ppath(L"run", p, 700); CreateDirectoryW(p, NULL);
 }
 
-/* progress.txt (written by the census, a line per event): "start <w>", "done <w> <listed> <exported> <seconds>",
- * "skip <w> <why>", "finished" */
+/* progress.txt (a line per event): the census writes "start <w>", "done <w> <listed> <exported> <seconds>", "skip <w>
+ * <why>", "finished"; the player's game "crash <w>" when the census ended by itself, unfinished, on level w (stopped or
+ * quit: nothing - the level is looked at again) */
 typedef struct {
-    uint8_t done[MAXW], starts[MAXW];
+    uint8_t done[MAXW], crashes[MAXW];
     int ndone;                           /* of worlds[] */
+    int last;                            /* the level started last (-1) */
     double secs; int nsecs;              /* the census' seconds per level (done ones) */
     long exported;
 } progress;
 static void progress_read(progress* p) {
     memset(p, 0, sizeof *p);
+    p->last = -1;
     wchar_t path[700];
     ppath(L"progress.txt", path, 700);
     FILE* f = _wfopen(path, L"rb");
@@ -79,7 +82,8 @@ static void progress_read(progress* p) {
         char l[160];
         while (fgets(l, sizeof l, f)) {
             int w = -1, a = 0, b = 0, s = 0;
-            if (sscanf(l, "start %d", &w) == 1 && w >= 0 && w < MAXW) p->starts[w]++;
+            if (sscanf(l, "start %d", &w) == 1 && w >= 0 && w < MAXW) p->last = w;
+            else if (sscanf(l, "crash %d", &w) == 1 && w >= 0 && w < MAXW) p->crashes[w]++;
             else if (sscanf(l, "done %d %d %d %d", &w, &a, &b, &s) >= 1 && w >= 0 && w < MAXW) {
                 p->done[w] = 1;
                 if (s > 0) { p->secs += s; p->nsecs++; }
@@ -132,14 +136,13 @@ static void child_next(void) {
     for (int k = 0; k < nworlds; k++) {
         int w = worlds[k];
         if (C.pg.done[w]) continue;
-        if (C.pg.starts[w] >= 2) {
+        if (C.pg.crashes[w] >= 2) {
             progress_add("skip %d stopped twice\n", w);
             fprintf(stderr, "[prepare] level %d: skipped (the census stopped there twice)\n", w);
             C.pg.done[w] = 1;
             continue;
         }
         C.world = w;
-        C.pg.starts[w]++;
         progress_add("start %d\n", w);
         uint32_t wd, li, ls, ex;
         int pe;
@@ -399,6 +402,28 @@ static void end_census(const char* why) {
     fprintf(stderr, "[prepare] census ended (%s)\n", why);
 }
 
+/* (done) the census' scratch folder: its memory card and settings (its logs stay for a look afterwards) */
+static void rm_tree(const wchar_t* dir) {
+    wchar_t pat[760], p[760];
+    _snwprintf(pat, 760, L"%ls\\*", dir); pat[759] = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+            _snwprintf(p, 760, L"%ls\\%ls", dir, fd.cFileName); p[759] = 0;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) rm_tree(p); else DeleteFileW(p);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir);
+}
+static void census_cleanup(void) {
+    wchar_t p[760];
+    ppath(L"run\\memcard", p, 760); rm_tree(p);
+    ppath(L"run\\sly2.ini", p, 760); DeleteFileW(p);
+}
+
 static double free_mb(void) {
     ULARGE_INTEGER fr;
     return cdir[0] && GetDiskFreeSpaceExW(cdir, &fr, NULL, NULL) ? (double)fr.QuadPart / 1048576.0 : 1e9;
@@ -443,11 +468,19 @@ static void manager_tick(void) {
         CloseHandle(M.child);
         M.child = NULL;
         if (code != 0 && !census_done) {
+            if (M.pg.last >= 0) progress_add("crash %d 0x%lX\n", M.pg.last, (unsigned long)code);
             M.restarts++;
             M.next_try = now + 10000;
             fprintf(stderr, "[prepare] the census stopped (exit code 0x%lX)%s\n", (unsigned long)code,
-                    M.restarts > 5 ? ": not started again" : ": starting it again");
+                    M.restarts > 5 ? ": not started again (Start in the menu tries again)" : ": starting it again");
+            if (M.restarts > 5) { M.wanted = 0; act = M.active = 0; state_write("off"); if (gpu_prep_build) gpu_prep_build(0); }
         }
+    }
+    if (act && free_mb() < 512.0) {      /* (the disk filled up meanwhile: stopped, what is done is kept) */
+        fprintf(stderr, "[prepare] less than 512 MB of free disk space: stopped\n");
+        M.wanted = 0; act = M.active = 0;
+        state_write("off");
+        if (gpu_prep_build) gpu_prep_build(0);
     }
     if (act && !census_done && !M.child && M.restarts <= 5 && now >= M.next_try) {
         const char* e = getenv("PS2_PREPARE_DELAY");
@@ -466,6 +499,7 @@ static void manager_tick(void) {
             M.wanted = 2;
             M.active = 0;
             state_write("done");
+            census_cleanup();
             if (gpu_prep_build) gpu_prep_build(0);
             fprintf(stderr, "[prepare] all levels prepared (%d textures built in this session)\n", built);
             if (overlay_toast) overlay_toast("All levels prepared", 5000);
