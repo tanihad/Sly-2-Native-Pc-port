@@ -510,6 +510,11 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                          !memcmp(ent[d->entry].m, in->shadow_pv, 64);
                 if (st != (in->shadow_sel == 1)) continue;
             }
+            if (in->shadow_lit && in->shadow_sel != 3) {   /* (charshadow) the unlit casters only / the lit ones only */
+                const gpu_r2_entry* ent = (const gpu_r2_entry*)(fdata + o->ent_off);
+                int lit = d->entry < o->nent && o->ent_off + (size_t)(d->entry + 1) * sizeof(gpu_r2_entry) <= fdata_bytes && ent[d->entry].pad[0];
+                if (lit != (in->shadow_lit == 2)) continue;
+            }
             int cut = in->shadow_at && R.shpipe_at && ((d->state >> 14) & 1);   /* (reimagine2: its alpha test splits it) */
             if (cut != at) { r2g_bind_pipe(R.d, cut ? R.shpipe_at : R.shpipe); at = cut; }
             r2g_draw_indexed(R.d, d->count, m->gpu_ibase + d->first, (int32_t)m->gpu_vbase, o->draw_off / 32u + i);
