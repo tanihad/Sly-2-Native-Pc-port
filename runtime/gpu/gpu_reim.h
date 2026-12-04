@@ -600,6 +600,7 @@ static int lt_tex(int i, int w, int h, DXGI_FORMAT f);
 static void lt_pass(ID3D11RenderTargetView* rtv, int w, int h, int ps, ID3D11BlendState* bs);
 static void lt_srv(int slot, ID3D11ShaderResourceView* v);
 static void lt_cb(const float* v, int n);
+static void wa_release(void);            /* (water, gpu_water.h) */
 
 static void reim_release(void) {
     for (int i = 0; i < RT_N; i++) { GPU_RELEASE(RR.rtv[i]); GPU_RELEASE(RR.srv[i]); GPU_RELEASE(RR.t[i]); RR.tw[i] = RR.th[i] = 0; }
@@ -615,6 +616,7 @@ static void reim_release(void) {
     RR.nc_n = 0; RR.nc_ok = 0;
     GPU_RELEASE(RG.rtv); GPU_RELEASE(RG.srv); GPU_RELEASE(RG.t); RG.w = RG.h = RG.n = 0;
     GPU_RELEASE(RL.buf);                 /* (local lights) */
+    wa_release();                        /* (water) */
     RE.have_key = 0;
 }
 /* texture i: w x h of format f (mips: a full chain, GenerateMips; rt 0: a copy destination, shader view only) */
@@ -1028,6 +1030,8 @@ static int reim_litmask(const reim_scene* S, const float* rndc, int pw, int ph, 
     return 1;
 }
 
+#include "gpu_water.h"                   /* (water) reflections on the game's water */
+
 /* the Reimagined post pass (light_post's place; the picture's 3D is complete, the HUD not drawn yet) */
 static void reim_post(mtarget* c, mtarget* z, int pc) {
     re_env();
@@ -1144,6 +1148,7 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
             } else memset(rsmp, 0, 12 * sizeof(float));
         }
         if (v3 || RE.dbg == 8 || RE.dbg == 10) glm = S == &RS && reim_litmask(S, rndc, pw, ph, hw, hh);   /* (8 / 10: the old path too, for the views only) */
+        if (S == &RS) reim_water_mask(S, rndc, pw, ph, hw, hh);   /* (water) */
         if (RE.log && RE.posts % 600 == 0)
             gpu_log("reim-stats: %llu post passes, %llu maps drawn, %llu reused (no segments %llu, another frame's data %llu), key changes %llu, "
                     "shadow cache %llu new, %llu moves, world matrix: %llu frames not the most common, %llu cuts, %llu frames 0.1.1214 took another",
@@ -1289,6 +1294,7 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
         ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, RR.rtv[RT_SH], one);
         RR.have_raw = 0;
     }
+    reim_water(c, z, S, cb, rndc, pw, ph, hw, hh, RR.srv[RR.st_cur ? RT_ST1 : RT_ST0]);   /* (water: reflections onto the picture) */
     /* bloom: the bright pass + the scene colour (MRT), the pyramid (6 levels), its upsample with the halo weight */
     prof_mark(PR_REIM_BL);
     LT_SIZE(dst, hw, hh); LT_SIZE(src, pw, ph);

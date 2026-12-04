@@ -60,6 +60,7 @@ typedef struct {
      * posts); 2 the lit only (characters, lit props). gpu_reim.h draws the per-frame map in two parts - what may shadow a
      * character, a copy of that, then the characters themselves - so a character never shadows itself */
     int shadow_lit;
+    /* (water) shadow_sel 4: the water layers only (r2.h R2_MF_WATER), from the camera into the water mask (gpu_water.h) */
 } r2_exec_in;
 enum { R2X_BATCH = 1, R2X_STATE = 2 };
 

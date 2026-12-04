@@ -474,6 +474,14 @@ static int sub_batch(dec* d, uint32_t X, int second, int litr) {
             if (a > B->amax[c]) B->amax[c] = a;
         }
     }
+    {   /* (water) a translucent layer (R2_MF_WATER): pass A from colour A, (Cs - Cd) As + Cd, the alpha test GEQUAL / GREATER
+         * AREF with AFAIL FB_ONLY that no vertex passes (As = Av x At / 128 <= Av) - blended, no Z; visible at all (Av >= 8) */
+        r2_pass* P = &B->pass[0];
+        uint32_t t = (uint32_t)P->test, atst = (t >> 1) & 7, aref = (t >> 4) & 0xFF, afail = (t >> 12) & 3;
+        if (!lit && !skin && B->npass && !P->csel && ((P->prim >> 6) & 1) && (P->alpha_enc & 0xFF) == 0x44 && (t & 1) &&
+            (atst == 5 || atst == 6) && afail == 1 && B->amax[0] < aref && B->amax[0] >= 8)
+            P->mflags |= R2_MF_WATER;
+    }
     d->nb++;
     return R2M_OK;
 }
@@ -705,6 +713,7 @@ int r2_mesh_decode(const uint8_t* ram, uint32_t addr, int form, r2_mesh** out) {
     m->b = d->b; m->nb = d->nb;
     m->last_pass = m->b[m->nb - 1].npass - 1;
     for (uint32_t b = 0; b < m->nb; b++) { m->any_lit |= m->b[b].lit; m->any_skin |= m->b[b].skin != 0; m->any_wide |= m->b[b].wide; }
+    for (uint32_t b = 0; b < m->nb; b++) m->any_water |= (m->b[b].pass[0].mflags & R2_MF_WATER) != 0;   /* (water) */
     m->lit = m->any_lit || m->any_skin || m->hq_hi;
     m->nbones = d->nbones;
     m->hq_hi = d->hq_hi;
