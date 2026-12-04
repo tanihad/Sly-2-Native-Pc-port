@@ -22,6 +22,7 @@ extern void gpu_look_config(int reimagined) __attribute__((weak));   /* (reimagi
 extern void gpu_tex_look(int reimagined) __attribute__((weak));   /* (ai) gpu_tex.h: Reimagined textures */
 extern void gpu_reim_lights_config(int level) __attribute__((weak));   /* (local lights) gpu_reim.h: 0 off .. 3 */
 extern void gpu_hw_pacing_changed(int pacing) __attribute__((weak));
+extern void gpu_hdr_config(int on, int paper_nits, int peak_nits) __attribute__((weak));   /* (hdr) gpu_hdr.h */
 void (*gfx_output_size)(int* w, int* h);  /* set by window.c (window_client_size) */
 
 volatile int ps2_motion_blur_off;
@@ -148,6 +149,7 @@ void gfx_apply(void) {
         }
     }
     gfx_apply_pacing();
+    if (gpu_hdr_config) gpu_hdr_config(ps2_settings.hdr, ps2_settings.hdr_paper, ps2_settings.hdr_peak);   /* (hdr) live */
     if (scale != logged_scale || bits != logged_bits || off != logged_blur || is_auto != logged_auto ||
         ps2_settings.preset != logged_preset) {
         logged_auto = is_auto;

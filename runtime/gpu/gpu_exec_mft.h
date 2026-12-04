@@ -1,4 +1,4 @@
-/* (r2-m8, R8) Modern frame targets ("MFT"): a modern gameplay frame drawn at any resolution with MSAA instead of the exact
+﻿/* (r2-m8, R8) Modern frame targets ("MFT"): a modern gameplay frame drawn at any resolution with MSAA instead of the exact
  * path's integer sample grid (notes/modern-renderer.md "R8 as built"; shaders/mft.hlsl). Included once by gpu_exec.c
  * (it uses the executor's state and helpers); the frontend is unchanged - the render thread decides per frame.
  *
@@ -1271,6 +1271,64 @@ static int mft_plan_ops(const gpu_front_frame_data* fd) {
             fprintf(pl, "v%u cont %d ph0 %d nph %d", fd->vblank, cont, phase0, M.nph);
             for (int i = 0; i < M.nph; i++) fprintf(pl, " %u:%d", (unsigned)M.ph_pos[i], M.ph_val[i]);
             fprintf(pl, " | draws A %d B %d r2 A %d B %d marks %d shp %d bytes %u\n", cnt[0], cnt[1], r2n[0], r2n[1], mk, M.nshp, (unsigned)fd->cmd_bytes);
+        }
+    }
+    {   /* (hdr, diagnostics) PS2_HDR_OPLOG=<vblank>:<n>: n modern frames' op order from that VBlank on - R r2, M 2D mark, P post
+         * pass (a sprite textured from a target), D other display draw, C clear, X present; | = a phase change */
+        static int init, left;
+        static unsigned from;
+        if (!init) { init = 1; const char* e = getenv("PS2_HDR_OPLOG"); if (!e || sscanf(e, "%u:%d", &from, &left) != 2) left = 0; }
+        if (left > 0 && fd->vblank >= from) {
+            left--;
+            char s[1024];
+            int o = 0, ip = 0;
+            char lastc = 0;
+            int run = 0;
+            for (size_t p = 0; p + sizeof(gpu_fop) <= fd->cmd_bytes && o < 980;) {
+                const gpu_fop* q = (const gpu_fop*)(fd->cmd + p);
+                if (!q->size) break;
+                int phc = 0;
+                while (ip < M.nph && p >= M.ph_pos[ip]) { phc = 1; ip++; }
+                char c = 0;
+                if (q->op == GPU_FOP_R2) c = 'R';
+                else if (q->op == GPU_FOP_MARK) c = 'M';
+                else if (q->op == GPU_FOP_PRESENT) c = 'X';
+                else if (q->op == GPU_FOP_CLEAR && mft_disp(((const gpu_fop_clear*)q)->target)) c = 'C';
+                else if (q->op == GPU_FOP_DRAW) {
+                    const gpu_fop_draw* d = (const gpu_fop_draw*)q;
+                    if (mft_disp(d->ct) || (d->zt && mft_disp(d->zt))) c = mft_post_cand(d) ? 'P' : 'D';
+                }
+                if (c && (c != lastc || phc)) {
+                    if (run > 1) o += snprintf(s + o, sizeof s - (size_t)o, "%d", run);
+                    if (phc) s[o++] = '|';
+                    s[o++] = c;
+                    s[o] = 0;
+                    lastc = c;
+                    run = 1;
+                } else if (c) run++;
+                else if (phc) { s[o++] = '|'; s[o] = 0; lastc = 0; }
+                p += q->size;
+            }
+            if (run > 1) o += snprintf(s + o, sizeof s - (size_t)o, "%d", run);
+            gpu_log("hdr-oplog: v%u cont %d ph0 %d: %s", fd->vblank, cont, phase0, s);
+            if (getenv("PS2_HDR_OPLOG_B")) {   /* (PS2_HDR_OPLOG_B=1: the phase-B draws in detail) */
+                int ph = phase0;
+                ip = 0;
+                for (size_t p = 0; p + sizeof(gpu_fop) <= fd->cmd_bytes;) {
+                    const gpu_fop* q = (const gpu_fop*)(fd->cmd + p);
+                    if (!q->size) break;
+                    while (ip < M.nph && p >= M.ph_pos[ip]) ph = M.ph_val[ip++];
+                    if (ph && q->op == GPU_FOP_DRAW) {
+                        const gpu_fop_draw* d = (const gpu_fop_draw*)q;
+                        char sg[200];
+                        prof_op_sig(fd, (uint32_t)p, PR_OTHER, sg, sizeof sg);
+                        gpu_log("hdr-oplog:   B @%u ct %u zt %u tex %u post %d tier %u cls %u feat %X n %u bb %d,%d-%d,%d %s", (unsigned)p,
+                                d->ct, d->zt, d->tex, mft_post_cand(d), d->tier, d->cls, d->feat, d->count, d->bbox[0], d->bbox[1],
+                                d->bbox[2], d->bbox[3], sg);
+                    }
+                    p += q->size;
+                }
+            }
         }
     }
     M.on = 1;
