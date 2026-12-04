@@ -57,6 +57,8 @@ switch; temporally stable; <= +0.4 ms GPU in a water scene on the owner's settin
   runs, 0 crashes, run 2 stopped early (slow shared machine, 300 s): queued again with -Seconds 900 (timed2.ps1, log
   build\water\timed2.log) together with the m2 cost run.
 
+- reim_shadow_gate -Runs 3 PASS (stacked 2.31% -> 0.3%, world 0.546x, character light 0.838x).
+
 ## In progress
 - Waiting for the GPU lock: cost (build\water\tools\wcost.ps1, m2 pool + ep2 hub), reim_stability_gate warm + -Cold,
   gfx_stress_gate -Cold, reim_shadow_gate -Runs 3. Running unattended: build\water\tools\timed.ps1 (waits for the lock, runs all six, frees it; log build\water\timed.log).
