@@ -515,7 +515,7 @@ never run Reimagined: no change); m9_exact S1 + S3 -Game all identical (base: ma
 shaders byte-identical (344; 6 new: vs/ps_r2m_wm, ps_reim_wssr, _wtaa, _wcomp0/1); r2_sweep ep1 / ep3 / m2 x tfo, tfb,
 mf: Faithful 9/9, Reimagined 9/9; reim_stability_gate warm PASS (orbit 1.014x, trees 1.001x), -Cold PASS (0.984x,
 1.043x); reim_shadow_gate -Runs 3 PASS (stacked 2.31 -> 0.3 %, world 0.546x, character light 0.838x); gfx_stress_gate
--Cold: GFXSTRESS_RESULT.
+-Cold PASS (6475 changes in 2 runs of 900 s, 0 crashes; a 300 s attempt on the overloaded PC made only 167 changes).
 
 ### Open
 

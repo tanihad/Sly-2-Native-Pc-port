@@ -1,6 +1,6 @@
 # WIP: water reflections in Reimagined (branch next/water, from main 51d47d9)
 
-**Status: in progress**
+**Status: complete** (final code fb6d015; notes/reimagined.md "Water reflections")
 
 **Goal**: Look = Reimagined only - believable reflections on the game's water (SSR + fallback, fresnel, gentle
 distortion, fade where SSR has no data), the game's own water look kept underneath; Faithful / Retro unchanged; env kill
@@ -59,16 +59,11 @@ switch; temporally stable; <= +0.4 ms GPU in a water scene on the owner's settin
 
 - reim_shadow_gate -Runs 3 PASS (stacked 2.31% -> 0.3%, world 0.546x, character light 0.838x).
 
-## In progress
-- Waiting for the GPU lock: cost (build\water\tools\wcost.ps1, m2 pool + ep2 hub), reim_stability_gate warm + -Cold,
-  gfx_stress_gate -Cold, reim_shadow_gate -Runs 3. Running unattended: build\water\tools\timed.ps1 (waits for the lock, runs all six, frees it; log build\water\timed.log).
-  Unit suite "shot" passed on a quieter PC (units 28/28). Then: notes numbers, final.
+- Cost (m2 pool, lock held): GPU 9.546 -> 9.821 ms per frame (+0.30 per water frame); gfx_stress_gate -Cold PASS (6475
+  changes, 0 crashes, 900 s runs).
 
-## Next
-1. Look at the reflections (m2 pool, ep1 fountain), tune strength / F0 / ripple; DBG views.
-2. Survey more levels with survey.exe (ep1 canal, ep3 waterbug / dam, ep4 / ep5 Prague, ep6 / ep7 Canada lakes).
-3. Stability A/B (PS2_REIM_X=32768, PS2_GPU_AB_R8=4096) on a water path with stability_check; cost (GPU lock).
-4. Faithful shader block compare vs build\water\base\gpu_shaders.h; gates; notes section in notes/reimagined.md.
+## Next (owner decision)
+- Exact-path water (harbours / lakes / canals: animated meshes): see notes/reimagined.md "Water reflections" / Open.
 
 ## Findings / traps
 - .NET file calls ([IO.File]) resolve relative paths against the process directory (the main checkout!): absolute paths
