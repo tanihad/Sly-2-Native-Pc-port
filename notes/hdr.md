@@ -1,0 +1,90 @@
+# HDR output (branch next/hdr, 2026-12-04)
+
+Owner's queue item 3: HDR output for HDR monitors. Code: `runtime/gpu/gpu_hdr.h` (presenter side, included by
+gpu_present.c), `runtime/gpu/gpu_hdr_mft.h` (the HUD mask of modern frames, included by gpu_exec_mft.h),
+`runtime/gpu/shaders/present.hlsl` (`HDR=1..3` permutations of `ps_resample`, `ps_hdr_encode`), `shaders/hdr.hlsl`
+(`ps_hdr_mask`). Settings: `[display] hdr`, `hdr_paper_white`, `hdr_peak` (notes/settings.md). Menu: Options > Display >
+HDR / HDR brightness / HDR peak brightness.
+
+## When it is on
+
+`[display] hdr = on` (the default) **and** Windows' "Use HDR" is on for the display the game's window is on. Then the
+swap chain is switched to HDR10 (R10G10B10A2_UNORM, ST.2084, BT.2020; `PS2_HDR_FORMAT=scrgb`: R16G16B16A16_FLOAT,
+linear BT.709) and every picture is presented in HDR. In every other case nothing changes: the swap chain is created and
+kept exactly as before (R8G8B8A8_UNORM, no colour-space call), no HDR pass runs, the pictures are byte-identical (all 344
+existing shaders compile to the same DXBC: `scripts/shader_blobs_cmp.py`). With HDR off in the settings but Windows HDR
+on, Windows composes the SDR picture at its SDR content brightness, as before.
+
+Decision for the default (the task: "off unless HDR-capable and Windows HDR on - then decide sensibly"): **on**, i.e. HDR
+whenever Windows' HDR is on for the game's display. A player who turned Windows HDR on wants HDR content; the picture's
+normal range is shown at Windows' own SDR content brightness (the same brightness as the desktop and as the game in SDR),
+so nothing gets darker or brighter except highlights.
+
+## Detection (a thread of its own, nothing on the render thread)
+
+`hd_main` wakes every 500 ms: `MonitorFromWindow` (the window moved to another monitor), `IDXGIFactory1::IsCurrent`
+(false after any display change, including Windows' HDR switch) and every 2 s (Windows' SDR content brightness slider
+changes without making the factory stale). Then it searches **every adapter's** outputs for the window's monitor
+(`IDXGIOutput6::GetDesc1`: colour space G2084 = Windows HDR on; Min / Max / MaxFullFrame luminance) - on a laptop with two
+GPUs the built-in screen belongs to the integrated GPU's adapter while the game renders on the high-performance one (1.1.1's
+adapter choice, `gpu_adapter.h`, is untouched). `DisplayConfigGetDeviceInfo` (the path whose source GDI name is the
+output's) gives `advancedColorSupported` and the SDR white level. The result is published with a version counter; the
+render thread compares the counter at each present (one atomic read) and switches when the decision changes:
+
+- to HDR: `ResizeBuffers(…, HDR format)` + `IDXGISwapChain3::CheckColorSpaceSupport` / `SetColorSpace1`;
+- back: `ResizeBuffers(R8G8B8A8_UNORM)` + `SetColorSpace1(G22_NONE_P709)` (a new swap chain's state);
+- a failure (format or colour space refused) goes back to SDR and is not retried until the display state changes; device
+  loss as before (`gpu_rt.lost`, the device is recreated, HDR re-enabled at the next present).
+- window resize keeps the format (`DXGI_FORMAT_UNKNOWN`); the colour space is set again after it.
+
+Log lines: `[gpu] hdr: display \\.\DISPLAY1: Windows HDR is ON (peak 600 nits, ...)`, `[gpu] hdr: ON`,
+`[gpu] hdr: HDR10, white 240 nits, highlights up to 600 nits (...)`, `[gpu] hdr: off (Windows HDR is off for this display)`.
+
+**This PC** (the owner's 2560 x 1440 165 Hz monitor, `\\.\DISPLAY1` on the RTX 4060 Ti): `advancedColorSupported = 1`
+(the display can do HDR), Windows HDR **off** (colour space G22), reported peak 240 nits (the SDR mode's value), SDR white
+80 nits. So today the game runs in SDR on it, unchanged. Nothing was changed in Windows.
+
+## The picture in HDR
+
+Values in the HDR passes are "extended gamma": g = L^(1/2.2), L = linear light relative to the paper white. Every value
+the expansion leaves alone is exactly the SDR picture's value, so the resample filters (Lanczos / Catmull-Rom / point at
+1:1) behave exactly as in SDR. The last pass encodes for the swap chain: L x paper (nits), BT.709 -> BT.2020, ST.2084
+(or scRGB: L x paper / 80).
+
+- **The game's normal range, HUD, menus, movies, loading screens, Retro / Reference pictures**: the SDR value at the paper
+  white (`hdr_paper_white`, default auto = Windows' SDR content brightness; 200 nits if unknown). The SDR picture's
+  transfer is gamma 2.2 (what an SDR monitor shows; `PS2_HDR_EOTF=srgb` for the piecewise sRGB curve Windows uses for SDR
+  desktop content - lifts the darks slightly).
+- **Highlights of the game's 3D** (modern frames, Faithful and Reimagined): measure m = luminance mixed half with the
+  brightest channel (linear); above the knee (0.6) the light is multiplied by 1 + (peak / paper - 1) t^2.5,
+  t = (m - 0.6) / 0.4 - hue kept, pure white reaches the peak (`hdr_peak`, default auto = the display's MaxLuminance).
+  That is a classic inverse tone map: lamps, windows, the moon, bulbs, Reimagined's glow / rim / specular highlights and
+  bright sky go above the paper white; everything below ~0.6 linear (~0.79 in SDR values) stays exactly as in SDR.
+- **HUD protection** (gpu_hdr_mft.h): the game draws its HUD in phase B over the 3D's picture and then (its motion blur,
+  the default "modern" filters) blends the previous picture over everything. Per game frame the phase-B draws on its
+  colour target that are neither post passes nor full-screen (fades, tints, the blur) are the HUD; just before the first
+  of them the HUD draws' rectangles (bounding boxes, merged to at most 8) are copied, after them (before the following post
+  pass, else at the PRESENT) `ps_hdr_mask` marks in those rectangles every pixel the HUD changed and that is not just a
+  uniform darkening of the scene (a fade, a dark translucent panel). Mask pixels are never expanded. A frame without HUD
+  draws gets an all-zero mask. Pictures that are not modern frames have no mask: all at the paper white.
+- **Options menu, frame counter, screenshots**: drawn by menu_overlay.c into an extended-gamma composite (RGBA16F, only
+  while it draws something), then encoded - at the paper white. Screenshots in HDR are SDR PNGs (highlights clipped).
+
+Order of the game's phase-B ops (ep1 hub, `PS2_HDR_OPLOG`): `| C M C D(full-screen, RGB) D(HUD ...) P(motion blur) X` -
+the blur is the last op before the PRESENT, after the HUD, so the mask has to be made before it.
+
+## Switches (tests; not in the menu)
+
+`PS2_HDR=0|1` (wins over the setting: the kill switch), `PS2_HDR_PAPER` / `PS2_HDR_PEAK` (nits), `PS2_HDR_FORMAT=hdr10|scrgb`,
+`PS2_HDR_EOTF=srgb`, `PS2_HDR_SCENE=0` (no expansion: the whole picture at the paper white), `PS2_HDR_KNEE` (0.6),
+`PS2_HDR_POW` (2.5), `PS2_HDR_SATW` (0.5), `PS2_HDR_DBG=1` (HUD pixels magenta, expanded pixels green), `PS2_HDR_LOG=1`,
+`PS2_HDR_HEADLESS=<paper>:<peak>[:scrgb]` (a headless run presents as to an HDR display - measurements),
+`PS2_HDR_DUMP=<dir>` + `PS2_HDR_DUMP_AT=<vblank>:<n>[:<stride>]` (hdr_N.pfm nits, sdr_N.ppm the picture, mask_N.pgm,
+out_N.ppm the same present in SDR; `scripts/hdr_check.c` checks them), `PS2_HDR_FORCE=1` + `PS2_HDR_TOGGLE=<n>` (windowed:
+the display taken as in HDR mode, HDR on / off every n presents - the switch under stress), `PS2_HDR_OPLOG=<vblank>:<n>`
+(+ `PS2_HDR_OPLOG_B=1`: a modern frame's op order), in-run A/B (headless) `PS2_GPU_AB=<n> PS2_GPU_AB_R8=16384` (SDR in A
+phases, HDR in B), `PS2_GFX_STRESS` action `h` (HDR on <-> off).
+
+## Verification
+
+(see the results below)
