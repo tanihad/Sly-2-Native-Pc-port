@@ -131,7 +131,8 @@ float4 ps_reim_wtaa(float4 pos : SV_Position) : SV_Target {
             float2 huv = pp / l_map.zw * w_half.zw;
             if (all(huv > 0.0) && all(huv < 1.0)) {
                 float4 h = w_hist.SampleLevel(l_lin, huv, 0.0);
-                h = clamp(h, mn - 0.03, mx + 0.03);
+                float4 ex = 0.03 + 0.25 * (mx - mn);    // (a little beyond the range: a one-frame spike - a splash, a spark
+                h = clamp(h, mn - ex, mx + ex);         //  reflected - comes through damped, not whole)
                 f = lerp(f, h, w_par2.x);
             }
         }
@@ -163,6 +164,8 @@ float4 ps_reim_wcomp(float4 pos : SV_Position) : SV_Target {
     float3 ssr = r.rgb / max(r.a, 1e-3);
     float3 sky = r_stats.Load(int3(1, 0, 0)).rgb;       // (the scene's sky colour, smoothed: where no ray hit)
     float3 refl = lerp(sky, ssr, conf);
+    float rl = max(max(refl.r, refl.g), refl.b);         // (bright reflected spots compressed: the game's splashes and sparks
+    refl *= rl > 0.6 ? (0.6 + (rl - 0.6) * 0.35) / rl : 1.0;   //  animate fast - their reflection must not double the blink)
     float k = min(saturate(F * w_par.x) * lerp(w_par2.y, 1.0, conf), w_par2.w);
     float4 pic = r_pic.Load(int3(int2(p), 0));
     float3 c = lerp(pic.rgb, refl, k);
