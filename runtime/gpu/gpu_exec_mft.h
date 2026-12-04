@@ -1951,6 +1951,52 @@ static int mft_shadow(const gpu_front_frame_data* fd, const mft_shp* q, uint32_t
     return 1;
 }
 
+/* (hudhd, diagnostics) PS2_HUDHD_SHOT=<dir>:<from>:<n>:<every>: modern frames' pictures (output resolution, before the
+ * presenter) of VBlanks from, from + every, ... (n of them) as <dir>/mft_<vblank>.png; blocking read-backs */
+extern void debug_write_png(const char* path, const uint32_t* bgrx, int w, int h, int stride) __attribute__((weak));
+static void hudhd_shot(ID3D11Texture2D* tex, int w, int h, uint32_t vb) {
+    static int init, n, every = 1, done;
+    static unsigned from;
+    static char dir[400];
+    if (!init) {
+        init = 1;
+        const char* e = getenv("PS2_HUDHD_SHOT");
+        if (e) {                         /* (<dir> may hold a drive colon: the numbers are the last three fields) */
+            const char* c2 = e + strlen(e); int k = 0;
+            while (c2 > e && k < 3) { c2--; if (*c2 == ':') k++; }
+            if (k == 3 && sscanf(c2 + 1, "%u:%d:%d", &from, &n, &every) == 3 && c2 - e < (int)sizeof dir) {
+                memcpy(dir, e, (size_t)(c2 - e)); dir[c2 - e] = 0;
+            } else n = 0;
+        }
+        if (every < 1) every = 1;
+    }
+    if (done >= n || !debug_write_png || vb < from || (vb - from) % (unsigned)every) return;
+    D3D11_TEXTURE2D_DESC td;
+    ID3D11Texture2D_GetDesc(tex, &td);
+    td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1; td.SampleDesc.Count = 1; td.SampleDesc.Quality = 0;
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
+    ID3D11Texture2D* st = NULL;
+    if (FAILED(ID3D11Device_CreateTexture2D(gpu_rt.dev, &td, NULL, &st)) || !st) return;
+    D3D11_BOX box = { 0, 0, 0, (UINT)w, (UINT)h, 1 };
+    ID3D11DeviceContext_CopySubresourceRegion(gpu_rt.ctx, (ID3D11Resource*)st, 0, 0, 0, 0, (ID3D11Resource*)tex, 0, &box);
+    D3D11_MAPPED_SUBRESOURCE mp;
+    uint32_t* px = malloc((size_t)w * h * 4);
+    if (px && SUCCEEDED(ID3D11DeviceContext_Map(gpu_rt.ctx, (ID3D11Resource*)st, 0, D3D11_MAP_READ, 0, &mp))) {
+        for (int y = 0; y < h; y++) {
+            const uint32_t* s = (const uint32_t*)((const uint8_t*)mp.pData + (size_t)y * mp.RowPitch);
+            for (int x = 0; x < w; x++) { uint32_t v = s[x]; px[(size_t)y * w + x] = (v & 0x0000FF00u) | (v & 0xFF) << 16 | (v >> 16 & 0xFF); }
+        }
+        ID3D11DeviceContext_Unmap(gpu_rt.ctx, (ID3D11Resource*)st, 0);
+        char path[600];
+        snprintf(path, sizeof path, "%s/mft_%06u.png", dir, vb);
+        debug_write_png(path, px, w, h, w);
+        gpu_log("hudhd: %s", path);
+        done++;
+    }
+    free(px);
+    GPU_RELEASE(st);
+}
+
 /* the PRESENT of an MFT frame: the displayed target's picture */
 static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o) {
     const gpu_display_info* di = (const gpu_display_info*)(fd->data + o->di_off);
@@ -1963,6 +2009,7 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     int circ, x0, y0, lw, lh;
     int id = gpu_present_mft_layout(&in, &circ, &x0, &y0, &lw, &lh) ? o->src[circ] : 0;
     if (!id || !MT[id].ms || MT[id].truth == MT_GRID) {   /* (a picture of the grid, e.g. the first modern frame's) */
+        if (di->rb && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u MFT frame shows the grid (id %d ms %d truth %d)", fd->vblank, id, id ? MT[id].ms != NULL : -1, id ? MT[id].truth : -1);
         mft_materialize_all();
         exec_present(fd, o);
         return;
@@ -1976,6 +2023,8 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     if (M.mv_view) mft_mv_view(id);
     int w = M.ow < m->pw ? M.ow : m->pw, h = M.oh < m->ph ? M.oh : m->ph;
     gpu_present_mft_picture(m->pic, w, h, (uint32_t)di->priv[15]);
+    hudhd_shot(m->pic, w, h, fd->vblank);
+    if (di->rb && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u MFT picture %dx%d read back", fd->vblank, w, h);
     if (di->rb) gpu_present_readback((gpu_readback*)di->rb);
     gpu_rt.cur_vblank_ms = di->vblank_ms;
     gpu_rt.cur_behind = atomic_load(&inflight) > 1 + gpu_present_pace_frames();
@@ -2357,6 +2406,7 @@ static int mft_frame_begin(const gpu_front_frame_data* fd) {
         M.frames++;
         lm_plan(fd);                     /* (r8-perf) */
     } else {
+        if (fd->vblank % 30 == 0 && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u grid frame (%s)", fd->vblank, mw_names[M.why_last]);
         if (!M.grid_run) { M.grid_v0 = fd->vblank; M.grid_why0 = M.why_last; }
         if (M.why_last == MW_OFF) M.grid_off = 1;
         M.grid_run++;

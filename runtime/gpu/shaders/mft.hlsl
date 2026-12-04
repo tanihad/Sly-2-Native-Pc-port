@@ -130,8 +130,9 @@ bool mft_tri_frag(float4 pos, float3 istq, uint prim, uint sidx, out Frag f, out
 #if ETEX
     float2 euv = float2(0.0, 0.0);
 #endif
+    float hu = 0.0, hv = 0.0;            // (hudhd) U, V unrounded (1/16 texels)
     if (tme) {
-        if (fst) { f.U = a[5] >> 12; f.V = a[6] >> 12; }
+        if (fst) { f.U = a[5] >> 12; f.V = a[6] >> 12; hu = (float)f.U; hv = (float)f.V; }
         else {
             uint t0 = st.tex0clamp.x, t1 = st.tex0clamp.y;
             uint tw = (t0 >> 26) & 15u, th = ((t0 >> 30) | (t1 << 2)) & 15u;
@@ -144,6 +145,7 @@ bool mft_tri_frag(float4 pos, float3 istq, uint prim, uint sidx, out Frag f, out
             f.U = f2i(su16);
             f.V = f2i(tv16);
             f.lq = istq.z;
+            hu = su16; hv = tv16;
 #if ETEX
             euv = float2(su, tv);
 #endif
@@ -151,6 +153,11 @@ bool mft_tri_frag(float4 pos, float3 istq, uint prim, uint sidx, out Frag f, out
     }
     f.vcol = f.col;
     uint col = f.col;
+    // (hudhd) the 2D layer's bilinear vram textures through gs.hlsl tex_hd (phase B: every fragment is an output pixel)
+    if (tme && (st.tlev & 3u) != 0u && (draw_flags & DF_HUDHD) != 0u && (st.texsrc & 0xFFu) < TK_VIEW_C32 && hud_prim(sidx) &&
+        hd_bilinear(st, f.lq)) {
+        col = tfx((st.flags >> 2) & 3u, (st.flags & SF_TCC) != 0u, col, tex_hd(st, hu, hv));
+    } else
     if (tme && (st.tlev & 3u) != 0u) {
 #if ETEX
         uint t;
@@ -327,7 +334,13 @@ FOut ps_mft_q(VQ i) {
     load_draw(i.did);
     mft_cfg_override();
     kx = 1u; ky = 1u;
-    float2 g = floor(i.pos.xy * m_s.zw);            // the native pixel (its d3d rect holds the fragment's centre)
+    float2 gp = i.pos.xy * m_s.zw;
+    float2 g = floor(gp);                           // the native pixel (its d3d rect holds the fragment's centre)
+#if PRIM == 1
+    // (hudhd) the 2D layer's sprites: texture coordinates at the fragment's own GS position (d3d = (GS + 0.5) * s), an
+    // offset of -0.5 .. 0.5 from the native pixel's (gs.hlsl tex_hd)
+    if ((draw_flags & DF_HUDHD) != 0u) { g_hsub = gp - 0.5 - g; g_hsub_on = true; }
+#endif
     Frag f;
     St st;
     if (!gs_frag(float4(g + 0.5, 0.0, 1.0), i.rec, float3(0.0, 0.0, 1.0), 0u, f, st)) discard;

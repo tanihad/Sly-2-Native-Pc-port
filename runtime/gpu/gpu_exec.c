@@ -744,6 +744,17 @@ static uint32_t draw_slots(const gpu_fop_draw* d, int real) {
 }
 _Static_assert(sizeof(draw_consts) == DRAW_CB_BYTES, "per-draw constants are one 256-byte window");
 
+/* (hudhd) the 2D layer at the output resolution (shaders/gs.hlsl "the 2D layer at the output resolution": DF_HUDHD in every
+ * draw's flags; the shaders apply it to primitives with the HUD hint only). gfx.c: on unless look = retro (the original
+ * look); PS2_HUDHD=0|1 wins (A/B) */
+static volatile LONG hudhd_cfg = 1;
+void gpu_hudhd_config(int on) { InterlockedExchange(&hudhd_cfg, on ? 1 : 0); }
+static int hudhd_on(void) {
+    static int env = -2;
+    if (env == -2) { const char* e = getenv("PS2_HUDHD"); env = e && *e ? *e != '0' : -1; }
+    return env >= 0 ? env : hudhd_cfg > 0;
+}
+
 static uint8_t* cb_cpu;
 static size_t cb_cpu_cap;
 static uint32_t bc_maxid;                /* (M9) build_constants: iota elements the frame's draws read */
@@ -794,7 +805,7 @@ static uint32_t build_constants(const gpu_front_frame_data* fd, int ref) {
         if (!cb_cpu) { cb_cpu_cap = 0; return 0; }
     }
     memset(cb_cpu, 0, DRAW_CB_BYTES);
-    uint32_t i = 1;
+    uint32_t i = 1, hd = hudhd_on() ? 8u : 0u;
     for (size_t pos = 0; pos + sizeof(gpu_fop) <= fd->cmd_bytes;) {
         const gpu_fop* h = (const gpu_fop*)(fd->cmd + pos);
         if (!h->size) break;
@@ -809,7 +820,7 @@ static uint32_t build_constants(const gpu_front_frame_data* fd, int ref) {
             k->kx = (uint32_t)kx;
             k->ky = (uint32_t)ky;
             if (ref || d->tier == GPU_TIER_ALIAS16) {   /* gs.hlsl: d3d pixel -> NDC through the power-of-two viewport */
-                k->flags = (d->ct ? 1u : 0u) | (d->zt ? 2u : 0u) | (gpu_earlyz() ? 0u : 4u);
+                k->flags = (d->ct ? 1u : 0u) | (d->zt ? 2u : 0u) | (gpu_earlyz() ? 0u : 4u) | ((d->feat & GPU_DF_HUD) ? hd : 0u);
                 k->ndc_scale[0] = k->ndc_scale[1] = 2.0f / (float)REF_VP;
                 k->ndc_bias[0] = k->ndc_bias[1] = 0.0f;   /* (viewport centred on the origin) */
                 int vt = d->tex <= MAX_TARGETS ? d->tex : 0;
