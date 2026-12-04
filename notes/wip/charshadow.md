@@ -12,18 +12,22 @@ no self-shadowing, no extra flicker. Faithful / Retro shaders byte-identical to 
 - build\models\x4plus.bin copied from main; build\reimagine\texcache empty (main's is empty too).
 
 ## Done
-- (nothing yet)
+- Baseline 0a679ce: build\charshadow\base\sly2.exe + gpu_shaders.h (shader block compare: build\charshadow\shcmp.py).
+- 701d634: r2_render shadow_lit (1 unlit / 2 lit casters); gpu_reim.h sm_draw_frame (unlit -> copy RR.nc -> lit),
+  RE.char_k (PS2_REIM_CHAR_SH, 0.25), RE.cur_char (PS2_REIM_X=16384 A/B), sc_cast default on, r_v3c (rc+152);
+  light.hlsl: game-lit read the no-char map at t12 (r_smnc = r_praw) into x, static cache skipped on game-lit when
+  char off, composite caps the characters' darkening at r_v3c.y, DBG=11 (picture on game-lit, magenta elsewhere).
+  Shader compare: only the 9 REIM shaders differ.
+- scripts/charlum.c (build\charlum.exe): mean luma of non-magenta pixels (DBG=11) or of a ref-dark silhouette.
+- build\charshadow\tools\title.ps1: intro runs (copy of shadows' helper).
 
 ## In progress
-- baseline build of 0a679ce -> build\charshadow\base\sly2.exe
+- shadow gate -Runs 3 on base (Tag base); intro runs (faith/base/new, VBlank 2750..3250 every 50).
 
 ## Next
-1. r2_render.c: shadow_lit filter (unlit only / lit only) for the per-frame casters.
-2. reim_smap: per-frame map drawn unlit first, copied to a no-character map, then the lit casters.
-3. light.hlsl ps_reim_shadow: game-lit pixels sample the no-character map; x channel = min(static, that) on game-lit.
-4. composite: game-lit darkening capped at PS2_REIM_CHAR_SH (default ~0.25); r_v3c cb.
-5. PS2_REIM_SC_CAST default on; consider the tent PCF for the cache.
-6. Measure: shadow gate (base vs new), Sly luminance (trees path, museum intro), prof cost.
-7. Full gates, notes, complete.
+1. Shadow gate on new; Sly luminance trees path (DBG=11, main-equivalent = CHAR_SH=0 SC_CAST=0 vs default).
+2. Tune CHAR_SH; consider the tent PCF for the static cache.
+3. Cost: in-run A/B PS2_REIM_X=16512 (128 static casting + 16384 chars), PS2_GPU_PROF=1.
+4. Full gates, notes, complete.
 
 ## Findings / traps
