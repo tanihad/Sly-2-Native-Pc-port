@@ -216,6 +216,35 @@ all written atomically) and stops the builds; the sources stay for a later Start
 stopped. Done = every level looked at and no source left for 12 s: state "done", the notice, the census' scratch folder
 (memory card, settings) removed.
 
+**Verified**: end to end on a copy of the owner's cache (level 3: 204 listed, 144 sources, all built by the game's net,
+"all levels prepared", state done, scratch removed); resume (the game killed mid-level: the census died with it, the
+next start continued, the interrupted level redone with only 38 new sources - the rest were files already); the census'
+keys equal the player's (Faithful census vs Reimagined run of the ep1 hub: 547 of ~556 keys common, metadata identical).
+
+**Measured** (RTX 4060 Ti, i7-14700F; 5 agents' game runs shared the PC all day - GPU 100 % busy, up to 7.4 of 8 GB video
+memory, CPU 90 % - so every number below is contended):
+- Census per level: 33-37 s with a 30 s look (lists vs the prototype's: w2 555 / 567, w3 204-209 / 216, w12 376-381 /
+  377, w4 446 / 479), 57 s with 40 s under heavy contention; default 50 s -> ~58 s: **41 levels ~40 min**.
+- Sources per level (warm cache of the owner, 912 images): w2 263, w3 118-181, w12 297-301, w4 343; ~35 KB each; the whole
+  game ~4500 images, ~170 MB of cache (the prototype's numbers): the menu's estimate (58 s and 4.2 MB per level left,
+  110 textures per level at ~0.4 s of play each).
+- Builds: the net gets at most a quarter of 80 % of the frame interval (1.2 ms at 165 Hz); on a quiet GPU ~70 ms of GPU per
+  texture -> ~0.4 s of play per texture, the whole game ~30 min of play, overlapping the census. Under today's contention
+  0.3-0.95 ms per GFLOP (quiet 0.14). When video memory is short (the DXGI budget fell to 1.2 GB with the other runs) the
+  net is released and the builds wait, as for any build. The EcoQoS census makes no progress while the PC's cores are
+  saturated by other programs (the game always comes first; PS2_PREPARE_ECO=0 for tests).
+- Frame times at the owner's settings (prepare_gate -Mode both, the owner's cache copy, ep2 hub walk, 165 fps, after
+  60 s; other agents' game runs during both, so the noise is larger than any effect):
+
+| run | GPU+present avg / p99 / max ms | render thread avg / p99 / max | picture interval avg / p99 / max |
+|---|---|---|---|
+| preparing off | 16.00 / 24.64 / 219.78 | 1.90 / 3.92 / 93.94 | 17.96 / 42.86 / 308.90 |
+| preparing on (census running; the game's own 77 new ep2 textures first, sources waited) | 11.78 / 26.80 / 58.79 | 2.63 / 4.40 / 90.36 | 12.93 / 47.26 / 115.50 |
+
+  What preparing adds is bounded by construction: builds share the cold cache's per-frame budget (the game's net: p50
+  0.5 ms, p99 3.0 ms per frame in the "on" run) and the census is a below-normal-priority process drawing 640 x 360 at
+  1x. A clean A/B on a quiet PC is still to do (the owner's own play is the real check).
+
 **Switches** (tests): PS2_PREPARE_START=1 (as the menu's Start), PS2_PREPARE_WORLDS=2,3,12 (only these levels),
 PS2_PREPARE_SWEEP=<s> (per level, default 50), PS2_PREPARE_DELAY=<s> (20); `ai-prep:` lines every 1800 frames in both
 logs; the census' log is `<cache>\prepare\run\sly2.log`. Gate: scripts/prepare_gate.ps1 (-Mode off / on / both: the
