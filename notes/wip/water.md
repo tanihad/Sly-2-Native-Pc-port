@@ -51,7 +51,8 @@ switch; temporally stable; <= +0.4 ms GPU in a water scene on the owner's settin
 
 ## In progress
 - Waiting for the GPU lock: cost (build\water\tools\wcost.ps1, m2 pool + ep2 hub), reim_stability_gate warm + -Cold,
-  gfx_stress_gate -Cold, reim_shadow_gate -Runs 3. Then unit suite "shot" again on a quiet PC, notes numbers, final.
+  gfx_stress_gate -Cold, reim_shadow_gate -Runs 3. Running unattended: build\water\tools\timed.ps1 (waits for the lock, runs all six, frees it; log build\water\timed.log).
+  Unit suite "shot" passed on a quieter PC (units 28/28). Then: notes numbers, final.
 
 ## Next
 1. Look at the reflections (m2 pool, ep1 fountain), tune strength / F0 / ripple; DBG views.
@@ -60,6 +61,8 @@ switch; temporally stable; <= +0.4 ms GPU in a water scene on the owner's settin
 4. Faithful shader block compare vs build\water\base\gpu_shaders.h; gates; notes section in notes/reimagined.md.
 
 ## Findings / traps
+- .NET file calls ([IO.File]) resolve relative paths against the process directory (the main checkout!): absolute paths
+  only (an empty notes\wip\water.md was created there once by mistake and removed at once).
 - r2_mesh.c: texture animation 0x0D28 = a per-frame UV offset (B->tanim) in lit-routine meshes; a TEX0 swap stays exact;
   the view-dependent alpha routine (0x13F0, [15].w) stays exact (waterfalls).
 - Every world mesh's pass A has ABE on with ALPHA 0x44 (blend class DUAL): "ABE" alone says nothing - translucency is
