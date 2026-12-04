@@ -150,6 +150,8 @@ static gpu_readback* dump_slot(uint32_t vblank, int content43) {
     int s = (int)want_scale > run_scale ? (int)want_scale : run_scale;
     int kx = (int)dump_kx > s ? (int)dump_kx : s;   /* (M10: anamorphic pictures are kx columns per output pixel) */
     int need = 1024 * 1024 * s * kx;
+    if (need < 4096 * 2304) need = 4096 * 2304;   /* (hudhd) a modern frame's picture is the output's size (up to 4K), whatever
+                                                    scale the grid runs at (the governor at 1x: 1 M pixels did not hold it) */
     if (dumps[i].cap < need) {
         free(dumps[i].px);
         dumps[i].px = malloc((size_t)need * 4);

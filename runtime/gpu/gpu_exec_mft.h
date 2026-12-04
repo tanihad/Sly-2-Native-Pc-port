@@ -1966,19 +1966,22 @@ static int mft_shadow(const gpu_front_frame_data* fd, const mft_shp* q, uint32_t
 
 /* (hudhd) the 2D layer's edges anti-aliased at the output resolution. Phase B draws the game's HUD / menus / text at one
  * sample per output pixel: vector shapes and the font come out with stair-stepped edges at 1440p (the PS2's TV hid them).
- * At the frame's first HUD draw of phase B the target's picture (the resolved 3D, lit) is copied (HD.bg); at the PRESENT
- * a pass (mft.hlsl ps_mft_hudaa) runs FXAA where the 2D added an edge - the local contrast of the picture rose above the
- * 3D's at that place - and the presenter shows that picture (the target keeps its own: the game may read it). Pixels the
- * 2D left alone and fades over the whole screen (no new edge) are copied unchanged. Off with the HD rules
- * (PS2_HUDHD=0, look = retro) or alone with PS2_HUDHD_AA=0; a post pass on the target after the copy (motion blur) skips
- * it for that frame. */
+ * At a frame's first HUD draw of phase B the target's picture (the resolved 3D, lit) is copied (one slot per display
+ * target: the game draws one buffer while the other is shown); at the PRESENT of that target a pass (mft.hlsl
+ * ps_mft_hudaa) runs FXAA where the 2D added an edge - the local contrast of the picture rose above the 3D's at that
+ * place - and the presenter shows that picture (the target keeps its own: the game may read it). Pixels the 2D left alone
+ * and fades over the whole screen (no new edge) are copied unchanged. A slot is dropped when its target is drawn in
+ * phase A again or a post pass (motion blur) changes it after the copy. Off with the HD rules (PS2_HUDHD=0, look = retro)
+ * or alone with PS2_HUDHD_AA=0. */
+#define HD_SLOTS 2
 static struct {
-    ID3D11Texture2D *bg, *out;
-    ID3D11ShaderResourceView *bg_srv, *out_srv;
+    ID3D11Texture2D *bg[HD_SLOTS], *out;
+    ID3D11ShaderResourceView *bg_srv[HD_SLOTS], *out_srv;
     ID3D11RenderTargetView* out_rtv;
     int w, h;
-    int id;                              /* the target whose picture was copied this frame (0: none) */
-    int post;                            /* post passes on it after the copy */
+    int id[HD_SLOTS];                    /* the target whose 3D picture the slot holds (0: free) */
+    int valid[HD_SLOTS];                 /* 1: the target's picture is that 3D + 2D since */
+    int next;                            /* the slot the next new target takes */
     uint64_t frames, copies;             /* (statistics) */
 } HD;
 
@@ -1989,57 +1992,74 @@ static int hd_aa_on(void) {
 }
 
 static void hd_release(void) {
-    GPU_RELEASE(HD.bg_srv); GPU_RELEASE(HD.bg); GPU_RELEASE(HD.out_srv); GPU_RELEASE(HD.out_rtv); GPU_RELEASE(HD.out);
+    for (int i = 0; i < HD_SLOTS; i++) { GPU_RELEASE(HD.bg_srv[i]); GPU_RELEASE(HD.bg[i]); HD.id[i] = HD.valid[i] = 0; }
+    GPU_RELEASE(HD.out_srv); GPU_RELEASE(HD.out_rtv); GPU_RELEASE(HD.out);
     HD.w = HD.h = 0;
-    HD.id = 0;
 }
 
 static int hd_surf(int w, int h) {
-    if (HD.bg && HD.w == w && HD.h == h) return 1;
-    GPU_RELEASE(HD.bg_srv); GPU_RELEASE(HD.bg); GPU_RELEASE(HD.out_srv); GPU_RELEASE(HD.out_rtv); GPU_RELEASE(HD.out);
-    HD.w = HD.h = 0;
-    HD.bg = mtex(w, h, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE |
-                 D3D11_BIND_UNORDERED_ACCESS);   /* (the pictures' own description: CopyResource needs it) */
-    HD.out = mtex(w, h, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE |
-                  D3D11_BIND_UNORDERED_ACCESS);
-    HD.bg_srv = HD.bg ? msrv(HD.bg, 0, DXGI_FORMAT_R8G8B8A8_UNORM) : NULL;
+    if (HD.out && HD.w == w && HD.h == h) return 1;
+    hd_release();
+    UINT bind = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;   /* (the pictures' own
+                                                                                                      description: CopyResource) */
+    int ok = 1;
+    for (int i = 0; i < HD_SLOTS; i++) {
+        HD.bg[i] = mtex(w, h, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, bind);
+        HD.bg_srv[i] = HD.bg[i] ? msrv(HD.bg[i], 0, DXGI_FORMAT_R8G8B8A8_UNORM) : NULL;
+        ok &= HD.bg_srv[i] != NULL;
+    }
+    HD.out = mtex(w, h, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, bind);
     HD.out_srv = HD.out ? msrv(HD.out, 0, DXGI_FORMAT_R8G8B8A8_UNORM) : NULL;
     HD.out_rtv = HD.out ? mrtv(HD.out, 0) : NULL;
-    if (!HD.bg_srv || !HD.out_srv || !HD.out_rtv) {
-        GPU_RELEASE(HD.bg_srv); GPU_RELEASE(HD.bg); GPU_RELEASE(HD.out_srv); GPU_RELEASE(HD.out_rtv); GPU_RELEASE(HD.out);
-        return 0;
-    }
+    if (!ok || !HD.out_srv || !HD.out_rtv) { hd_release(); return 0; }
     HD.w = w; HD.h = h;
     return 1;
 }
 
+static int hd_slot_of(int id) { for (int i = 0; i < HD_SLOTS; i++) if (HD.id[i] == id) return i; return -1; }
+
+/* (phase A) target ct is drawn anew: its slot no longer describes it */
+static void hd_note_a(int ct) {
+    int s = ct ? hd_slot_of(ct) : -1;
+    if (s >= 0) HD.valid[s] = 0;
+}
+
 /* before a phase-B draw: the first HUD draw on a display target copies its picture (the 3D under the 2D) */
 static void hd_note_draw(const gpu_fop_draw* d) {
-    if (!M.phase || !d->ct || !mft_disp(d->ct)) return;
-    if (HD.id == d->ct && mft_post_cand(d)) { HD.post++; return; }
-    if (HD.id || !(d->feat & GPU_DF_HUD) || !hd_aa_on()) return;
+    if (!d->ct || !mft_disp(d->ct)) return;
+    if (!M.phase) { hd_note_a(d->ct); return; }
+    int s = hd_slot_of(d->ct);
+    if (s >= 0 && HD.valid[s] == 1) {    /* (copied for this frame already: a post pass after it spoils the comparison) */
+        if (mft_post_cand(d)) HD.valid[s] = 2;
+        return;
+    }
+    if (s >= 0 && HD.valid[s] == 2) return;
+    if (!(d->feat & GPU_DF_HUD) || !hd_aa_on()) return;
     mtarget* m = &MT[d->ct];
     if (m->depth || !mft_need(d->ct, MT_PIC) || !m->pic || !hd_surf(m->pw, m->ph)) return;
+    if (s < 0) { s = HD.next; HD.next = (HD.next + 1) % HD_SLOTS; HD.id[s] = d->ct; }
     unbind_all();
     M.bound = 0;
-    ID3D11DeviceContext_CopyResource(gpu_rt.ctx, (ID3D11Resource*)HD.bg, (ID3D11Resource*)m->pic);
+    ID3D11DeviceContext_CopyResource(gpu_rt.ctx, (ID3D11Resource*)HD.bg[s], (ID3D11Resource*)m->pic);
     gpu_rt.n_copies++;
-    HD.id = d->ct;
+    HD.valid[s] = 1;
     HD.copies++;
 }
 
 /* at the PRESENT of target id's picture (w x h): the anti-aliased picture, or NULL */
 static ID3D11Texture2D* hd_aa(int id, int w, int h) {
-    if (!HD.id || HD.id != id || HD.post || !hd_aa_on() || HD.w < w || HD.h < h) return NULL;
+    int s = hd_slot_of(id);
+    if (s < 0 || HD.valid[s] != 1 || !hd_aa_on() || HD.w < w || HD.h < h) return NULL;
     mtarget* m = &MT[id];
+    if (m->pw != HD.w || m->ph != HD.h) return NULL;
     int pc = PR.cur;
     prof_mark(PR_MFT_RES);
     unbind_all();
     mft_bind_raw(HD.out_rtv, NULL);
-    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 15, 1, &HD.bg_srv);   /* (mft.hlsl m_hdbg, m_tex) */
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 15, 1, &HD.bg_srv[s]);   /* (mft.hlsl m_hdbg, m_tex) */
     ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 18, 1, &m->psrv);
-    ID3D11SamplerState* s = mft_sampler();
-    ID3D11DeviceContext_PSSetSamplers(gpu_rt.ctx, 0, 1, &s);
+    ID3D11SamplerState* smp = mft_sampler();
+    ID3D11DeviceContext_PSSetSamplers(gpu_rt.ctx, 0, 1, &smp);
     mft_src(1.0f, 1.0f, 0.0f, 0.0f, m->pw, m->ph);
     set_depth(X.ds_off);
     set_blend(blend_state(BL_OFF, 15));
@@ -2054,7 +2074,6 @@ static ID3D11Texture2D* hd_aa(int id, int w, int h) {
     HD.frames++;
     return HD.out;
 }
-
 /* (hudhd, diagnostics) PS2_HUDHD_SHOT=<dir>:<from>:<n>:<every>: modern frames' pictures (output resolution, before the
  * presenter) of VBlanks from, from + every, ... (n of them) as <dir>/mft_<vblank>.png; blocking read-backs */
 void debug_write_png(const char* path, const uint32_t* bgrx, int w, int h, int stride);   /* debug.c (not weak: a weak
@@ -2444,7 +2463,7 @@ static int mft_op(const gpu_front_frame_data* fd, size_t pos, uint32_t slot, siz
         int disp = mft_disp(d->ct) || (d->zt && mft_disp(d->zt)) || (d->tex && mft_disp(d->tex));
         if (!disp) return 0;
         *slots = draw_slots(d, 1);
-        if (M.phase) hd_note_draw(d);    /* (hudhd) the 3D under the 2D, for the 2D's edge anti-aliasing */
+        hd_note_draw(d);                 /* (hudhd) the 3D under the 2D, for the 2D's edge anti-aliasing */
         if (PR.on > 0) {
             int zo = d->zt && (d->depth >> 1) != 0;
             prof_mark(d->cls == GPU_PC_TRI ? ((d->feat & GPU_DF_PART) ? PR_PART : zo ? PR_FF_FAST_Z : PR_FF_FAST)
@@ -2489,6 +2508,7 @@ static int mft_op(const gpu_front_frame_data* fd, size_t pos, uint32_t slot, siz
         return 1;
     }
     case GPU_FOP_R2:
+        hd_note_a(((const gpu_fop_r2*)h)->ct);   /* (hudhd) */
         if (!r8s_skip(R8S_R2)) mft_r2(fd, (const gpu_fop_r2*)h);
         return 1;
     case GPU_FOP_MARK:
@@ -2523,9 +2543,9 @@ static int mft_frame_begin(const gpu_front_frame_data* fd) {
         M.grid_run = 0;
         M.grid_off = 0;
         M.frames++;
-        if (!M.phase) { HD.id = 0; HD.post = 0; }   /* (hudhd; a VBlank continuing phase B keeps the 3D picture copied) */
         lm_plan(fd);                     /* (r8-perf) */
     } else {
+        for (int i = 0; i < HD_SLOTS; i++) HD.valid[i] = 0;   /* (hudhd: the grid draws the targets now) */
         if (fd->vblank % 30 == 0 && getenv("PS2_HUDHD_LOG")) gpu_log("hudhd: v%u grid frame (%s)", fd->vblank, mw_names[M.why_last]);
         if (!M.grid_run) { M.grid_v0 = fd->vblank; M.grid_why0 = M.why_last; }
         if (M.why_last == MW_OFF) M.grid_off = 1;
