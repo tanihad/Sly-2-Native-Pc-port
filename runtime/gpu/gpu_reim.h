@@ -1347,7 +1347,7 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
     lt_srv(14, LT.srv[LT_W]); lt_srv(15, LT.srv[LT_AO0]); lt_srv(16, LT.srv[LT_B1]); lt_srv(17, z->srv); lt_srv(18, stv);
     lt_srv(19, RR.srv[RT_PIC]); lt_srv(20, RR.srv[RT_SH]); lt_srv(21, RR.srv[RT_SHAFT]); lt_srv(22, RR.srv[RT_SCENE]);
     if (nloc > 0) lt_srv(28, RR.srv[RT_LOC]);   /* (local lights) */
-    if (glm && (RE.dbg == 6 || RE.dbg == 8 || RE.dbg == 10)) lt_srv(29, RR.gl_srv);   /* (3: the debug views) */
+    if (glm && (RE.dbg == 6 || RE.dbg == 8 || RE.dbg == 10 || RE.dbg == 11)) lt_srv(29, RR.gl_srv);   /* (3: the debug views) */
     if (gsm) lt_srv(31, RG.srv);         /* (3: the game shadow's darkening) */
     if (rv3b[2] > 0.0f) lt_srv(30, RR.srv[RT_PW]);   /* (shadows2, view 8: last frame's depth) */
     {
