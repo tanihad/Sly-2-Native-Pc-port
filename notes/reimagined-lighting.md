@@ -584,3 +584,16 @@ Cost split (separate A/B, characters only): +0.051 ms (the split map and its cop
 64.4): the exposure brings back what the new static shadows take from the picture. The lowest single pictures are ~0.1
 below 1 - cap (the contrast curve, clarity and less bloom around him in the shade); with 0.25 the worst was 0.67 x and the
 darkest picture 28.8, hence 0.20.
+
+Gates (final code 28ea037 + notes): run_tests 20 PASS / 0 FAIL; unit suites 27 of 28 (`shot` fails the same way with main
+0a679ce's exe - a black picture at pad frame 300 while ~8 other games shared the GPU; it passed on the first build of this
+branch on a quieter PC); gpu_diff_all 28/28; m9_exact S1 + S3 -Game all identical (base = main's gs_replay); r2_sweep
+ep1 / ep3 / m2_boardroom x tfo, tfb, mf: Faithful 9/9, Reimagined 9/9; reim_stability_gate warm PASS (orbit 0.946x, trees
+0.995x) and -Cold PASS (0.978x, 1.079x); gfx_stress_gate -Cold PASS (2 x 900 s: 6330 changes, 0 crashes - the default
+2 x 300 s starved on the shared PC: 0..262 changes, no crash); reim_shadow_gate PASS (3 runs, above). Faithful's compiled
+shaders byte-identical to 0a679ce (block compare).
+
+Open: the owner's look check in motion (trees, museum, interiors under their roofs - static casting is a visible change
+there); `PS2_REIM_CHAR_SH` 0.20 can go to 0.25 (worst picture 0.67 x, darkest 28.8) if he wants more. Lit props (with a
+light block) do not shadow characters (they are drawn with the characters in the split map); characters the game draws
+unlit (cutscenes, the museum intro) are world pixels and take the full world shadow as before.

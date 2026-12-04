@@ -1,6 +1,6 @@
 # WIP: characters in world shadows + static-world casting on by default (branch next/charshadow, from main 0a679ce)
 
-**Status: in progress**
+**Status: complete** (2026-12-04). Results and design: notes/reimagined-lighting.md "Characters in world shadows".
 
 **Goal**: Reimagined only - the static world (walls, roofs, trees) casts key-light shadows by default (env kill switch
 PS2_REIM_SC_CAST=0); characters (the game-lit mask) darken mildly (~20-30 % max, soft) in world / non-character shadows,
@@ -54,11 +54,11 @@ no self-shadowing, no extra flicker. Faithful / Retro shaders byte-identical to 
   11 changes, logs freezing for minutes). Base exe alone 1 x 600 s: PASS 2045 changes; v3 1 x 600 s: 262 changes, 0
   crashes, ran to the end (slow, not hung). GPU lock helper: build\charshadow\tools\locked.ps1.
 
-## In progress
-- gfx_stress -Cold -Seconds 900 (2 runs) under the lock (waiting for the hdr job's lock).
+- gfx_stress -Cold -Seconds 900, 2 runs, under the lock: PASS (6330 changes, 0 crashes). `shot` retried: fails, as
+  main's exe does on this PC now.
 
 ## Next
-1. gfx_stress result into the notes' gates line; mark complete; report.
+- none (owner: look check in motion; the cap 0.20 vs 0.25).
 
 ## Findings / traps
 - `rd` is a PowerShell alias of Remove-Item: a helper function named rd deleted its input files.
