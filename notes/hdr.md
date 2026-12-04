@@ -125,3 +125,15 @@ wander by several ms between phases; the per-pass numbers are the reliable ones:
 HDR on: about **+0.1 ms** per picture (the expansion skips every pixel below the knee before any pow; the encode is the
 rest). HDR off: **0** - no pass, no resource, the SDR shaders byte-identical; the render thread only reads one counter per
 present; the display thread wakes every 500 ms.
+
+## Gates (code of this branch's last code commit)
+
+run_tests 16/16; unit suites all pass (menu 463 checks incl. the new hdr keys / template test, window 647, gs-hw, ...;
+`shot` failed while the PC was loaded - the same with main's own exe: the screenshot at pad frame 300 is still the black
+boot picture - and passed on a quieter retry); r2_sweep Faithful (ep1, ep3, m2_boardroom tfo, tfb, mf) 9/9 and Reimagined
+(PS2_TEX_AI=1 PS2_REIMAGINE=1: ep1, m2_boardroom tfo, mf) 4/4 (m2_boardroom tfo: NO DATA twice under load - the dump
+window not reached in the run's time - PASS on the retry); gpu_diff_all mixed S=1 28/28; m9_exact S1 + S3 -Game 56/56 identical (base:
+main's build\gpu_diff_mixed_s1\gs_replay.exe); all 344 existing shaders byte-identical (scripts/shader_blobs_cmp.py);
+reim_stability_gate warm PASS (orbit 1.055x, trees 1.046x) and -Cold PASS (0.999x, 1.028x), no world-matrix flips;
+gfx_stress_gate -Cold PASS (1221 changes, 0 crashes) + an HDR stress run (`-Actions lhqhsh -Extra PS2_HDR_HEADLESS=200:1000`:
+489 changes, half of them HDR on / off, 0 crashes); windowed toggle stress 72 swap-chain switches, 0 failures.

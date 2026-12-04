@@ -4,7 +4,7 @@
 (HDR On/Off, brightness, peak), inverse tone mapping that keeps the look (HUD/menus/movies at paper white, highlights
 extended), SDR byte-identical when off, settings persisted, graceful monitor / Windows-HDR changes.
 
-**Status**: in progress (gates)
+**Status**: complete (2026-12-04)
 
 ## Done
 - Code: runtime/gpu/gpu_hdr.h, gpu_hdr_mft.h, shaders (present.hlsl HDR=1..3, hdr.hlsl), settings keys, gfx.c, menu rows,
@@ -16,13 +16,11 @@ extended), SDR byte-identical when off, settings persisted, graceful monitor / W
 - Numeric: hdr_check PASS on dump2, v1, v2. Perf: HDR on ~+0.1 ms (present), mask 0.005 ms; off 0.
 
 ## In progress
-- reim_stability_gate -Cold (lock held by hdr)
+- nothing
 
 ## Next
-1. gfx_stress_gate -Cold (lock); optionally a stress run with actions incl. h + PS2_HDR_HEADLESS.
-2. r2_sweep Faithful (ep1,ep3,m2_boardroom tfo,tfb,mf) + Reimagined (PS2_TEX_AI=1 PS2_REIMAGINE=1: ep1,m2_boardroom
-   tfo,mf) - first try failed with NO DATA from load (tf runs time out); rerun when quieter.
-3. Rerun shot unit when quiet. Cleanup build (keep build\rel\sly2.exe), release lock, mark complete, report.
+- owner: try HDR on his monitor with Windows' Use HDR on (notes/hdr.md); merge decision.
+- later done: reim_stability -Cold PASS (0.999x / 1.028x), gfx_stress -Cold PASS (1221), HDR stress 489 changes, r2_sweep 9/9 + 4/4, shot PASS on retry; build cleaned (build\rel\sly2.exe kept).
 
 ## Findings / traps
 - worktree has no tools\: use C:\Users\tanih\Projects\sly2-decomp\tools (git, llvm-mingw).
