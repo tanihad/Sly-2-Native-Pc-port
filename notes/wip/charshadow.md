@@ -34,13 +34,19 @@ no self-shadowing, no extra flicker. Faithful / Retro shaders byte-identical to 
   pixels (blurred sh.w) took the world's full shadow -> fce789b (v2): gc = saturate(2 gw).
 - run_tests + 28 unit suites green on v1 (runtime code since: shader only).
 
+- v2 lum (vs off): k 0.25 shadowed 55.4 -> 44.6 (0.80), lowest 0.669, darkest 36.6 -> 28.8; k 0.20 shadowed 55.1 ->
+  45.5 (0.83), lowest 0.707, darkest 30.5; unshadowed 63.6 -> 64.4. The lowest stays ~0.1 below 1 - k (curve, clarity,
+  bloom around him). Picked k = 0.20 (28ea037, v3): worst frame 29 % darker, typical 17 %.
+- v3 gate alone, 3 runs: PASS - B world 0.042 / 0.037 / 0.037 (0.446x), stacked 0.32 %, char B 1.009 / 0.939 / 0.939
+  (0.572x). Static casting's history / pop filter apply (x channel); no tent PCF needed for the cache.
+- v3 cost (X=16512, ~21 800 frames a phase): 6.276 -> 6.428 ms (+0.152; reim-smap 0.054 -> 0.177, reim-shadow
+  0.331 -> 0.350); per-frame mean 6.309 -> 6.428, p99 9.570 -> 9.727.
+
 ## In progress
-- v2 lum runs k 0.25 (on25) and 0.2 (on20).
+- cost X=16384 alone (the characters' part).
 
 ## Next
-1. Pick k; final gate alone (3 runs); consider the tent PCF for the static cache only if the gate asks for it.
-2. Cost: in-run A/B PS2_REIM_X=16512 (128 static casting + 16384 chars), PS2_GPU_PROF=1, alone.
-3. Full gates (gpu_diff_all, m9_exact S1+S3 -Game, r2_sweep F+R, stability warm+cold, gfx_stress -Cold), notes.
+1. Full gates (gpu_diff_all, m9_exact S1+S3 -Game, r2_sweep F+R, stability warm+cold, gfx_stress -Cold), notes.
 
 ## Findings / traps
 - `rd` is a PowerShell alias of Remove-Item: a helper function named rd deleted its input files.
