@@ -43,8 +43,15 @@ switch; temporally stable; <= +0.4 ms GPU in a water scene on the owner's settin
 - Gates so far (code fc4aff5 + sky 0.4): run_tests 21 PASS 0 FAIL; units 27/28 exit 0 (shot: "picture content" = the
   known loaded-PC flake, rerun quiet); gpu_diff_all 28/28; Faithful shaders byte-identical (344, 6 new).
 
+- m9_exact S1+S3 -Game all identical; r2_sweep Faithful 9/9 (code 71b5498; later commits only touch water.hlsl).
+- m2 tfo (Reimagined) found the water's own splash particles blinking twice as bright in their reflection (blobs 20 > 16;
+  Reimagined without water 13): fixes 3285e4a (no hits within 80 units of the surface) + fb6d015 (history clamp widened by
+  25 % of the range, reflected highlights above 0.6 compressed) -> blobs 10 / 6 / 0 in three runs.
+- r2_sweep Reimagined 9/9 on fb6d015 (ep1 / ep3 / m2 x tfo, tfb, mf).
+
 ## In progress
-- m9_exact S1+S3 -Game (base build\m9base\gs_replay.exe = main's), cost (waiting for the GPU lock, held by hdr).
+- Waiting for the GPU lock: cost (build\water\tools\wcost.ps1, m2 pool + ep2 hub), reim_stability_gate warm + -Cold,
+  gfx_stress_gate -Cold, reim_shadow_gate -Runs 3. Then unit suite "shot" again on a quiet PC, notes numbers, final.
 
 ## Next
 1. Look at the reflections (m2 pool, ep1 fountain), tune strength / F0 / ripple; DBG views.
