@@ -87,4 +87,25 @@ phases, HDR in B), `PS2_GFX_STRESS` action `h` (HDR on <-> off).
 
 ## Verification
 
-(see the results below)
+No HDR monitor in HDR mode here, so everything is checked numerically: headless runs with `PS2_HDR_HEADLESS` present
+into an offscreen target in the swap chain's HDR format, `PS2_HDR_DUMP` reads it back as nits and `scripts/hdr_check.c`
+compares it pixel by pixel with (a) the same picture presented through the SDR passes (`out_N.ppm`, the overlay
+included) and (b) the picture itself with its HUD mask (`sdr_N.ppm`, `mask_N.pgm`) where it is shown 1:1.
+
+| run | scene | result |
+|---|---|---|
+| dump2: HDR10, white 200, peak 1000, Reimagined, motion blur on | ep1 safehouse + hub, 4 dumps | PASS: black 0.000 nits; every unexpanded pixel = 200 x SDR light (worst 2.1 %: 10-bit PQ through BT.2020); 0.3-1.7 % of the pixels expanded (largest gain 4.8, max 947 nits); HUD (25 k pixels: the "Press X to play as Sly" ticker - text, button, arrows exactly) max 41 nits, 0 above the paper white; 0 pixels darker than SDR |
+| v1: HDR10 200 / 1000, Reimagined, blur on, frame counter on (composite path) | title (grid picture 2048 x 1344 resampled), Paris night cut-scene | PASS: title = the SDR present to the code value, SDR white -> 199.2 nits, 0 expanded; night: only the moon expanded (up to 792 nits), letterbox 0 nits, frame counter at the paper white |
+| v2: scRGB 250 / 600, Faithful, blur off | ep2 hub (grid frames in this run) | PASS: 5 dumps equal to the SDR present (0 off), no expansion without a mask |
+
+Expanded in the hub (false-colour views, local only): the theatre sign's bulbs, the moon, Reimagined's rim / specular
+highlights on the gang, the cane, a lit screen; HUD and menu pixels never.
+
+Windowed (the real swap chain, this PC's SDR desktop, 1280 x 720 window, silent): default settings -> detection "HDR
+capable, Windows HDR is off", swap chain untouched; `PS2_HDR_FORCE=1 PS2_HDR_FORMAT=scrgb PS2_HDR_TOGGLE=45` -> 72
+switches SDR <-> HDR (ResizeBuffers + SetColorSpace1) while presenting, 0 failures, no device loss; forced HDR10 on the
+SDR desktop: accepted (DXGI reports the colour space presentable; DWM converts).
+
+Not testable here: a real HDR display (the owner's monitor can do HDR, Windows HDR is off), moving the window between an
+HDR and an SDR monitor (one monitor) and switching Windows HDR while running (no system changes allowed). The code path for
+both is the same as the toggle stress (detection thread -> version -> ResizeBuffers / colour space).
