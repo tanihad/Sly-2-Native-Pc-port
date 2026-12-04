@@ -14,6 +14,13 @@
 
 extern double frame_rate_display_hz(void) __attribute__((weak));   /* (pc-fps) runtime/frame_rate.c: the display's refresh */
 extern int gpu_vrr_status(char* buf, int cap) __attribute__((weak));  /* (pc-fps) gpu/gpu_vrr.c: GPU_VRR_* + text */
+/* (hdr) gpu/gpu_hdr.h: 0 no information, 1 no HDR display, 2 HDR capable with Windows' HDR off, 3 Windows' HDR on; the auto
+ * values (nits) and whether HDR is presented now */
+extern int gpu_hdr_display(int* paper_auto, int* peak_auto, int* active) __attribute__((weak));
+static int hdr_state(int* paper, int* peak, int* active) {
+    *paper = *peak = *active = 0;
+    return gpu_hdr_display ? gpu_hdr_display(paper, peak, active) : 0;
+}
 
 static SRWLOCK lock = SRWLOCK_INIT;
 static menu_host host;
@@ -242,6 +249,8 @@ static void winsize_choices(choices* c) {
     if (!c->n) add(c, 1280 << 16 | 720, "1280 x 720");
 }
 
+static int row_opt(int id);
+
 static void build_choices(int id, choices* c) {
     memset(c, 0, sizeof *c);
     char buf[64];
@@ -403,6 +412,28 @@ static void build_choices(int id, choices* c) {
         add(c, SETTINGS_VSYNC_OFF, "Off (tearing allowed)");
         add(c, SETTINGS_VSYNC_ADAPTIVE, "Adaptive");
         break;
+    case MENU_ROW_HDR:                   /* (hdr) */
+        add(c, 0, "Off");
+        add(c, 1, "On");
+        break;
+    case MENU_ROW_HDR_PAPER:
+    case MENU_ROW_HDR_PEAK: {            /* (hdr) nits; Auto = Windows' SDR content brightness / the display's peak */
+        static const int paper[] = { 80, 100, 120, 160, 200, 250, 300, 400 }, peak[] = { 400, 600, 800, 1000, 1500, 2000, 4000 };
+        int pa, pk, act, pp = id == MENU_ROW_HDR_PAPER;
+        hdr_state(&pa, &pk, &act);
+        int a = pp ? pa : pk;
+        if (a > 0) add(c, 0, "Auto (%d nits)", a);
+        else add(c, 0, "Auto");
+        const int* l = pp ? paper : peak;
+        int nl = pp ? 8 : 7, cur = settings_get(&PE, row_opt(id)), found = cur == 0;
+        for (int k = 0; k < nl; k++) {
+            if (!found && cur < l[k]) { add(c, cur, "%d nits", cur); found = 1; }
+            add(c, l[k], "%d nits", l[k]);
+            found |= cur == l[k];
+        }
+        if (!found) add(c, cur, "%d nits", cur);
+        break;
+    }
     case MENU_ROW_FPS: case MENU_ROW_BACKGROUND: case MENU_ROW_VIBRATION: case MENU_ROW_INVERT_X: case MENU_ROW_INVERT_Y:
     case MENU_ROW_LIGHTBAR: case MENU_ROW_INV_BINO: case MENU_ROW_INV_TURRET:
         add(c, 0, "Off");
@@ -477,6 +508,9 @@ static int row_opt(int id) {
     case MENU_ROW_PACING: return m_opt("graphics", "pacing");
     case MENU_ROW_VSYNC: return m_opt("graphics", "vsync");
     case MENU_ROW_FRAME_RATE: return m_opt("display", "frame_rate");
+    case MENU_ROW_HDR: return m_opt("display", "hdr");                    /* (hdr) */
+    case MENU_ROW_HDR_PAPER: return m_opt("display", "hdr_paper_white");
+    case MENU_ROW_HDR_PEAK: return m_opt("display", "hdr_peak");
     case MENU_ROW_FPS: return m_opt("window", "show_fps");
     case MENU_ROW_BACKGROUND: return m_opt("audio", "background");
     case MENU_ROW_MASTER: return m_opt("audio", "master");
@@ -930,6 +964,31 @@ static int build_rows(int page, menu_row* rows) {
         r = last(rows, n);
         if (!gpu) disable(r, gpu_only);
         env_note(r, "graphics", "vsync");
+        {                                    /* (hdr) HDR output, its white and its highlights */
+            int pa, pk, act, hs = hdr_state(&pa, &pk, &act);
+            choice_row(rows, &n, MENU_ROW_HDR, "HDR",
+                       "High dynamic range on an HDR display: the picture, HUD and menus at the brightness below, the brightest "
+                       "lights - lamps, the moon, glows - brighter still. Used while \"Use HDR\" is on in Windows' display settings.");
+            r = last(rows, n);
+            if (!gpu) disable(r, gpu_only);
+            else if (hs == 1) disable(r, "This display does not support HDR");
+            else if (hs == 2 && r) snprintf(r->note, sizeof r->note, "Turn on \"Use HDR\" in Windows' display settings to use it");
+            else if (hs == 3 && r && PE.hdr && !act && !row_changed(MENU_ROW_HDR)) snprintf(r->note, sizeof r->note, "Not available: see sly2.log");
+            env_note(r, "display", "hdr");
+            int on = gpu && hs == 3 && PE.hdr;
+            choice_row(rows, &n, MENU_ROW_HDR_PAPER, "HDR brightness", "");
+            r = last(rows, n);
+            if (r) snprintf(r->desc, sizeof r->desc, "How bright white is: the game's normal picture, the HUD, menus and movies. "
+                            "Auto: your Windows SDR content brightness%s.", pa > 0 && hs == 3 ? "" : " (with HDR on)");
+            if (!on) disable(r, "HDR is off");
+            env_note(r, "display", "hdr_paper_white");
+            choice_row(rows, &n, MENU_ROW_HDR_PEAK, "HDR peak brightness",
+                       "How bright the brightest highlights get. Auto: what your display reports. Lower it if highlights look too "
+                       "strong or lose detail.");
+            r = last(rows, n);
+            if (!on) disable(r, "HDR is off");
+            env_note(r, "display", "hdr_peak");
+        }
         choice_row(rows, &n, MENU_ROW_FPS, "Show frame rate", "The frame rate in the top left corner of the picture and in the title bar.");
         env_note(last(rows, n), "window", "show_fps");
         break;

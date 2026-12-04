@@ -26,8 +26,8 @@
  *            PS2_HDR_EOTF=srgb (the SDR picture's transfer; default gamma 2.2), PS2_HDR_SCENE=0 (no expansion: the whole
  *            picture at the paper white), PS2_HDR_DBG=1 (HUD pixels magenta, expanded pixels green), PS2_HDR_KNEE /
  *            _POW / _SATW, PS2_HDR_HEADLESS=<paper>:<peak>[:scrgb] (a headless run presents as to an HDR display: the
- *            offscreen target in the HDR format - measurements), PS2_HDR_DUMP=<dir> + PS2_HDR_DUMP_AT=<s>:<n>[:<stride>]
- *            (HDR presents as nits: hdr_<n>.pfm, the SDR picture sdr_<n>.png, the HUD mask mask_<n>.png), PS2_HDR_LOG=1,
+ *            offscreen target in the HDR format - measurements), PS2_HDR_DUMP=<dir> + PS2_HDR_DUMP_AT=<vblank>:<n>[:<stride>]
+ *            (HDR presents as nits: hdr_<n>.pfm; the SDR picture sdr_<n>.ppm, the HUD mask mask_<n>.pgm; scripts/hdr_check.c), PS2_HDR_LOG=1,
  *            in-run A/B (headless): PS2_GPU_AB=<frames> PS2_GPU_AB_R8=16384 (SDR in A phases, HDR in B). */
 #include <dxgi1_6.h>
 
@@ -491,8 +491,8 @@ static ID3D11Texture2D* hdr_stage(ID3D11Resource* src, D3D11_TEXTURE2D_DESC* td)
 }
 static void hdr_dump(ID3D11RenderTargetView* out, double t) {
     if (!HE.dump || H.dumped >= HE.dump_n) return;
-    if (!H.dump_t0) H.dump_t0 = t;
-    if ((t - H.dump_t0) / 1000.0 < HE.dump_at || H.dump_seen++ % HE.dump_stride) return;
+    (void)t;
+    if ((double)P.st.vblank < HE.dump_at || H.dump_seen++ % HE.dump_stride) return;   /* (from VBlank <at> on) */
     char path[600];
     int n = (int)H.dumped++;
     /* the presented HDR picture -> nits (BT.709 primaries), PFM (bottom-up rows) */
@@ -536,30 +536,31 @@ static void hdr_dump(ID3D11RenderTargetView* out, double t) {
     }
     GPU_RELEASE(st);
     GPU_RELEASE(r);
-    /* the picture (SDR values, the picture's size) and its HUD mask, PNG */
-    if (debug_write_png && P.have) {
+    /* the picture (SDR values, the picture's size: PPM) and its HUD mask (PGM, 255 = HUD) */
+    if (P.have) {
         ID3D11Resource* rs[2] = { (ID3D11Resource*)P.pict[P.cur], NULL };
         if (H.mask[P.cur]) ID3D11ShaderResourceView_GetResource(H.mask[P.cur], &rs[1]);
         for (int k = 0; k < 2; k++) {
             if (!rs[k]) continue;
             ID3D11Texture2D* s2 = hdr_stage(rs[k], &td);
             if (s2 && SUCCEEDED(ID3D11DeviceContext_Map(gpu_rt.ctx, (ID3D11Resource*)s2, 0, D3D11_MAP_READ, 0, &m))) {
-                int w = P.cur_w, h = P.cur_h;
-                uint32_t* px = malloc((size_t)w * h * 4);
-                if (px) {
+                int w = P.cur_w, h = P.cur_h, c = k ? 1 : 3;
+                snprintf(path, sizeof path, "%s/%s_%04d.%s", HE.dump, k ? "mask" : "sdr", n, k ? "pgm" : "ppm");
+                FILE* f = fopen(path, "wb");
+                uint8_t* line = malloc((size_t)w * 3);
+                if (f && line) {
+                    fprintf(f, "P%d\n%d %d\n255\n", k ? 5 : 6, w, h);
                     for (int y = 0; y < h; y++) {
                         const uint8_t* row = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
                         for (int x = 0; x < w; x++) {
-                            uint32_t v;
-                            if (k == 0) { v = ((const uint32_t*)row)[x]; v = (v & 0xFF00u) | (v & 0xFF) << 16 | (v >> 16 & 0xFF); }
-                            else v = row[x] * 0x010101u;
-                            px[(size_t)y * w + x] = v;
+                            if (k) line[x] = row[x];
+                            else { line[x * 3] = row[x * 4]; line[x * 3 + 1] = row[x * 4 + 1]; line[x * 3 + 2] = row[x * 4 + 2]; }
                         }
+                        fwrite(line, (size_t)c, (size_t)w, f);
                     }
-                    snprintf(path, sizeof path, "%s/%s_%04d.png", HE.dump, k ? "mask" : "sdr", n);
-                    debug_write_png(path, px, w, h, w);
-                    free(px);
                 }
+                if (f) fclose(f);
+                free(line);
                 ID3D11DeviceContext_Unmap(gpu_rt.ctx, (ID3D11Resource*)s2, 0);
             }
             GPU_RELEASE(s2);
