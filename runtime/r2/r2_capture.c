@@ -1320,6 +1320,15 @@ void r2_cap_entry(ps2_ctx* ctx) {
                 const r2_mesh* m = r2_mesh_get(handle);
                 /* (chars) a character's mesh: skinned, or in the characters' render class (11) - smoother characters */
                 if (m && m->smooth && (cls == 11 || m->any_skin)) r2_mesh_character((r2_mesh*)m);
+                {   /* (chars, diagnostics) PS2_REIM_TESS_LOG=1: each mesh's first sighting */
+                    static int tl = -1;
+                    if (tl < 0) { const char* te = getenv("PS2_REIM_TESS_LOG"); tl = te && *te == '1'; }
+                    if (tl && m && !m->tlog) {
+                        ((r2_mesh*)m)->tlog = 1;
+                        fprintf(stderr, "[chars] v%u mesh %08X class %d: %u vertices, lit %d skin %d smooth %d chr %d\n", ps2_vblank_count(),
+                                m->addr, cls, m->nvtx, m->any_lit, m->any_skin, m->smooth, m->chr);
+                    }
+                }
                 if (form) {
                     if (!r2_header_parse(ps2_ram, c1, w, vu8)) { why = 4; st.exact_header++; }
                 } else {

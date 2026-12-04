@@ -205,6 +205,7 @@ typedef struct r2_mesh {
     int smooth;                  /* (chars) r2_mesh_smooth gave some vertex a weight: its draws may be tessellated */
     volatile int chr;            /* (chars) a character's mesh (r2_mesh_character, EE): tessellated, outlines curved */
     uint32_t chr_gen;            /* (EE) the position table's generation it was published in */
+    int tlog;                    /* (EE, diagnostics) PS2_REIM_TESS_LOG: logged */
     /* render thread (r2_render.c): residency in the generation's arena */
     volatile int gpu_state;      /* 0 not uploaded, 1 resident, -1 failed */
     uint32_t gpu_vbase, gpu_ibase;
