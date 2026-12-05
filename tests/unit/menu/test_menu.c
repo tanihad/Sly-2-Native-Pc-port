@@ -636,11 +636,14 @@ static void test_menu_nav(void) {
     CHECK(V.page == MENU_PAGE_GRAPHICS && V.sel == 0 && V.rows[0].id == MENU_ROW_GLOOK && !strcmp(V.rows[0].value, "Faithful") &&
           V.rows[1].id == MENU_ROW_PRESET && !strcmp(V.rows[1].value, "Medium") && V.rows[0].nchoices == 3,
           "Graphics: Look = Faithful (Retro/Faithful/Reimagined), Quality = Medium ('%s', '%s')", V.rows[0].value, V.rows[1].value);
-    {   /* the page is short: Look, Quality, Resolution scale, Anti-aliasing, Outlines, Advanced graphics, Reset, Quit */
-        static const int ids[] = { MENU_ROW_GLOOK, MENU_ROW_PRESET, MENU_ROW_SCALE, MENU_ROW_MSAA, MENU_ROW_OUTLINES, MENU_ROW_GFX_ADV,
-                                   MENU_ROW_RESET, MENU_ROW_QUIT };
-        int ok = V.nrows == 8;
-        for (int k = 0; k < 8 && ok; k++) ok = V.rows[k].id == ids[k];
+    {   /* the page is short: Look, Quality, Resolution scale, Anti-aliasing, (upscale) Temporal anti-aliasing, Outlines,
+         * Advanced graphics, Reset, Quit */
+        static const int ids[] = { MENU_ROW_GLOOK, MENU_ROW_PRESET, MENU_ROW_SCALE, MENU_ROW_MSAA, MENU_ROW_TAA, MENU_ROW_OUTLINES,
+                                   MENU_ROW_GFX_ADV, MENU_ROW_RESET, MENU_ROW_QUIT };
+        int ok = V.nrows == 9;
+        for (int k = 0; k < 9 && ok; k++) ok = V.rows[k].id == ids[k];
+        int t = find_row(&V, MENU_ROW_TAA);
+        CHECK(t >= 0 && !strcmp(V.rows[t].value, "Off") && V.rows[t].nchoices == 2, "Temporal anti-aliasing: Off / On, Off by default");
         CHECK(ok, "Graphics rows (%d)", V.nrows);
         for (int k = 0; k < V.nrows; k++) CHECK(!strstr(V.rows[k].label, "PS2") && !strstr(V.rows[k].value, "PS2") && !strstr(V.rows[k].desc, "PS2"),
                                                 "no PS2 wording: '%s'", V.rows[k].label);
