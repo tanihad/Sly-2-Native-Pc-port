@@ -19,15 +19,25 @@ Reimagined surely, Faithful only a pure sampling-quality change, Retro off.
 
 ## Done
 
+- Baseline exe build\mips\base\sly2.exe + gpu_shaders.h (main 8cd7f3b), gs_replay copy build\mips\base\gs_replay.exe;
+  owner's AI cache copied to build\reimagine\texcache\reimagined, model build\models\x4plus.bin. Build:
+  `python scripts\build_game.py --release --out build\rel` (env from the main checkout's scripts\env.ps1).
+- d5db898: gpu_tex.h (et_mips_look, et_aniso_want, et_samplers - live re-creation, bias in et_bind_ps: e_ps.x colour,
+  new e_ps2.x maps; job flag 8 = windowed-sinc mips), tex.hlsl cs_et_mip 6-tap branch, etex.hlsli e_ps2, etn.hlsli,
+  gpu_exec.c R8P_MIPS = 0x100000, gfx.c gpu_tex_aniso_config (Low 1, Medium 8, else 16), stability_check.c "detail"
+  (argv[10]), scripts\mips_ab.ps1 (in-run A/B, owner's settings, 2x2 blocks, far / near / all + detail).
+- run_tests 16/16 on d5db898. Coverage (PS2_TEX_DBG=1, ep1 hub Reimagined): every world surface enhanced; not: sky +
+  horizon silhouettes, the fountain's water, a cloth awning.
+- Local helper build\mips\locked.ps1 -Cmd "..." -Log file: runs under the GPU lock.
+
 ## In progress
 
-- Baseline release build build\rel (main 8cd7f3b), owner's AI cache copied to build\reimagine\texcache\reimagined,
-  model build\models\x4plus.bin.
+- A/B runs under the lock (orbit -Keep tag o1, trees t1): log build\mips\ab1.log.
 
 ## Next
 
-1. A/B bit for the sampling (bias etc.), measurement script (orbit / trees, owner's settings, small blocks, region split
-   far/near, sharpness).
-2. Measure baseline; choose bias / mip filter for Reimagined; Faithful decision.
-3. Aniso by Quality (gfx.c -> gpu_tex), env kill switch.
-4. VRAM before/after, cost (lock), gates, notes section in notes/enhanced-textures.md.
+1. Read A/B; try PS2_TEX_BIAS_R -0.25 / -0.5, PS2_TEX_MIPF=0 (cubic) to separate bias vs mip filter; check pictures
+   (blur up close).
+2. Faithful A/B with PS2_TEX_MIPS_F=1 for the report (default: Faithful unchanged).
+3. Cost (lock): light_shots -Phase 24 -Fps unlimited PS2_GPU_AB_R8=1048576 -> ab-gpu / ab-worst.
+4. Gates, notes section in notes/enhanced-textures.md + settings.md (aniso by Quality).

@@ -21,7 +21,10 @@
  *           original images only), PS2_TEX_SCALE=2|4, PS2_TEX_SHARP, PS2_TEX_SIGMA_C / _SIGMA_A / _EDGE, PS2_TEX_ANISO,
  *           PS2_TEX_DEDITHER=0 (no dither resolve), PS2_TEX_DD_RANGE / _DENSE / _SHARP,
  *           PS2_TEX_BIAS, PS2_TEX_MB, PS2_TEX_FRAME, PS2_TEX_HD=0, PS2_TEX_DUMP=1, PS2_TEX_LOG=1, PS2_TEX_SPLIT=1. In-run
- *           A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=128 (R8P_TEX). */
+ *           A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=128 (R8P_TEX).
+ *   mips    (notes/enhanced-textures.md "Distant surfaces") Reimagined samples at LOD bias 0 (images and surface maps) from
+ *           a windowed-sinc mip chain; the anisotropic level follows the Quality (gfx.c). PS2_TEX_MIPS=0: 0.1.1359's
+ *           sampling; PS2_TEX_MIPS_F=1 Faithful too; PS2_TEX_BIAS_R / _BIAS_N / _MIPF; in-run A/B PS2_GPU_AB_R8=1048576. */
 
 static volatile LONG tcf_on = 0;         /* graphics.textures (gfx.c); 0 until the settings say otherwise (tools, tests) */
 void gpu_tex_config(int on) { InterlockedExchange(&tcf_on, on ? 1 : 0); }
