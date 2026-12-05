@@ -26,15 +26,19 @@ Status: in progress (branch next/animsmooth from main 8cd7f3b, worktree sly2-wor
 - A/B ep3: hitches 5.2/s -> 0.3/s, dt p1..p99 3.5..12.8 -> 5.8..11.0 ms, motion error p99 4.95 -> 1.39 ms, latency
   VBlank->Present 29.7 -> 1.7 ms, fps 120 -> 114.5. ep1: 128.8 -> 125.5 fps, motion p99 3.39 -> 1.40.
 
-## In progress
-- A/B ep5 / m8 boss (lock held by animsmooth).
+## Final pacer (0579cb0)
+Stage levels (8th largest of 32) x 1.02 + 0.1 ms + backlog correction (render start - VBlank, integrator 0.005/ms/frame,
+-0.5..+2.5 ms), eased up 0.2 / down 0.05. Final A/B (one locked session, shared PC): ep1 113.3/107.8 fps, motion p99
+2.90/1.21; ep3 99.2/99.4, 7.40/1.32; ep5 139.1/142.5, 8.12/1.18; m8 143.3/141.8, 6.71/2.31; hitches 1.7-8/s -> 0.14-0.7/s;
+VBlank->Present 24-38 -> 1.4-1.8 ms. Notes: frame-rate.md "Smooth motion above 60 fps".
+
+## Gates (final code)
+- run_tests 16/16; units 28 suites 0 failed (pacing incl. test_frame_pace); gpu_diff_all mixed S=1 28/28.
+- running: m9_exact S1+S3 -Game (base build\m9base = main's gpu_diff_mixed_s1 copy), r2_sweep F + R (ep1,ep3,m2 x tfo,tfb,mf).
 
 ## Next
-1. Finish A/B table; maybe tune margin (fps loss 2.5-5%).
-2. Fixed-refresh 165 Hz without VRR: report (needs display lock above 60 = owner decision / can't test headless).
-3. Gates: run_tests, units, gpu_diff_all, m9_exact S1+S3 -Game, r2_sweep F+R, reim_stability warm+cold, gfx_stress -Cold.
-4. notes/frame-rate.md section, checkpoint complete, report.
-
+1. reim_stability_gate warm + -Cold, gfx_stress_gate -Cold (lock).
+2. Clean build dir (keep build\rel\sly2.exe), checkpoint complete, report.
 ## Findings / traps
 - Worktree has no tools/: dot-source C:\Users\tanih\Projects\sly2-decomp\scripts\env.ps1 for git / clang, then cd here.
 - Running a new script of mine that sets env vars was denied by the permission classifier twice; running the existing
