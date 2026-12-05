@@ -528,7 +528,7 @@ static void ready_note(int i, double ready) {
     if (P.ts[i].ready_done) return;
     P.ts[i].ready_done = 1;
     if (P.ts[i].vb_ms <= 0) return;
-    if (frame_pace_backlog) frame_pace_backlog(P.ts[i].s_ms - P.ts[i].vb_ms);   /* (animsmooth) how far behind its VBlank it started */
+    if (frame_pace_backlog) frame_pace_backlog(P.ts[i].s_ms - P.ts[i].vb_ms);   /* (animsmooth) how long after its VBlank it started */
     if (pace_log > 1)                            /* PS2_PACE_LOG=2: where the time goes */
         gpu_log("pace: ready v%u: queued +%.2f, started +%.2f, GPU done +%.2f ms after its VBlank", P.ts[i].st.vblank,
                 P.ts[i].q_ms - P.ts[i].vb_ms, P.ts[i].s_ms - P.ts[i].vb_ms, ready);

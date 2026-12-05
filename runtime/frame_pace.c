@@ -16,8 +16,7 @@ typedef struct { volatile LONG64 lvl_ns, t_qpc; float v[WIN]; uint32_t n; } stag
 static stage st[FP_NSTAGES];
 static const char* const st_name[FP_NSTAGES] = { "GPU", "GS thread", "frontend", "worker" };
 static volatile LONG64 gap_ns;           /* the pace period now (ns); 0 = none */
-static volatile LONG64 corr_ns;          /* the backlog correction added to the stages' level (ns) */
-static double corr, backlog_avg;
+static double backlog_avg;
 static int on = -1, log_on;
 static LARGE_INTEGER qf;
 
@@ -58,21 +57,28 @@ void frame_pace_cost(int s, double ms) {
 }
 
 /* The stages' times miss what lies between them (the GPU idles between command buffers: at 1440p the timestamps of a GPU-bound
- * game summed ~0.5 ms below its interval between pictures), so the pace is corrected by the GPU's backlog: how long after its
- * VBlank the render thread could start a picture (0.3 ms when nothing waits; ~25 ms when the queues are full). The correction
- * moves the pace until ~1 ms of backlog remains: the GPU always has the next frame (full throughput) and nothing upstream waits. */
+ * game summed ~0.5 ms below its interval between pictures), so the pace is corrected by the backlog: how long after its VBlank
+ * the render thread could start a picture (~0.3 ms when nothing waits; ~25 ms when the queues are full). The correction (an
+ * integrator, 0.005 ms per frame per ms of difference, -0.5 .. +2.5 ms) settles where ~1 ms of backlog remains: the GPU always
+ * has the next frame and nothing upstream waits for it. */
+static volatile LONG64 corr_ns;
+static double corr;
 void frame_pace_backlog(double ms) {
     if (!enabled() || !(ms > -50.0 && ms < 200.0)) return;
     if (!active()) { corr = 0; backlog_avg = 0; InterlockedExchange64(&corr_ns, 0); return; }
     backlog_avg += (ms - backlog_avg) * 0.1;
-    corr += 0.02 * ((ms > 10.0 ? 10.0 : ms) - 1.0);
+    double e = ms - 1.0;
+    if (e > 4.0) e = 4.0;
+    if (e < -1.0) e = -1.0;
+    corr += 0.005 * e;
     if (corr < -0.5) corr = -0.5;
-    if (corr > 4.0) corr = 4.0;
+    if (corr > 2.5) corr = 2.5;
     InterlockedExchange64(&corr_ns, (LONG64)(corr * 1e6));
 }
 
-/* once per game frame (the limiter raised its VBlank): the pace period follows the slowest stage's level + 2% + 0.1 ms,
- * eased over a few frames (up) / ~20 frames (down): each step is a change of the game's dt, small steps are not seen */
+/* once per game frame (the limiter raised its VBlank): the pace period follows the slowest stage's level + 2% + 0.1 ms + the
+ * backlog correction, eased over a few frames (up) / ~20 frames (down): each step is a change of the game's dt, small steps
+ * are not seen */
 void frame_pace_frame(void) {
     if (!active()) { InterlockedExchange64(&gap_ns, 0); return; }
     double worst = 0;
@@ -92,18 +98,15 @@ void frame_pace_frame(void) {
     InterlockedExchange64(&gap_ns, (LONG64)(next * 1e6));
     if (log_on) {
         static LONGLONG last;
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        if (now.QuadPart - last >= 5 * qf.QuadPart) {
+        if (now.QuadPart - last >= (LONGLONG)log_on * qf.QuadPart) {   /* (PS2_FRAME_PACE_LOG=<seconds>) */
             last = now.QuadPart;
             fprintf(stderr, "[fps] pace: %.2f ms (%.1f frames/s), limited by the %s (%.2f ms); GPU %.2f, GS thread %.2f, frontend %.2f, "
-                            "worker %.2f ms; backlog %.2f ms, correction %+.2f ms\n", next, next > 0 ? 1000.0 / next : 0.0, ws >= 0 ? st_name[ws] : "-", worst,
-                    (double)st[FP_GPU].lvl_ns * 1e-6, (double)st[FP_GS].lvl_ns * 1e-6, (double)st[FP_FRONT].lvl_ns * 1e-6,
-                    (double)st[FP_WORKER].lvl_ns * 1e-6, backlog_avg, (double)corr_ns * 1e-6);
+                            "worker %.2f ms; backlog %.2f ms, correction %+.2f ms\n", next, next > 0 ? 1000.0 / next : 0.0,
+                    ws >= 0 ? st_name[ws] : "-", worst, (double)st[FP_GPU].lvl_ns * 1e-6, (double)st[FP_GS].lvl_ns * 1e-6,
+                    (double)st[FP_FRONT].lvl_ns * 1e-6, (double)st[FP_WORKER].lvl_ns * 1e-6, backlog_avg, (double)corr_ns * 1e-6);
         }
     }
 }
-
 int64_t frame_pace_gap(int64_t qpf) {
     if (!active()) return 0;
     double g = (double)gap_ns * 1e-6;
