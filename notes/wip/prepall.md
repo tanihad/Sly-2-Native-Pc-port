@@ -53,7 +53,10 @@ in the background, resumable, cancellable, with progress + estimates; cache key/
    own new ep2 textures, 77, kept its queue busy) avg 11.78 p99 26.80 max 58.79, interval avg 12.93 p99 47.26 max 115.50.
    pg3 (-Seconds 600, so sources get built after the game's own) queued in the background -> measure_pg3.txt.
    A warm-up run without the lock (prepare_gate -SeedOut) was DENIED by the permission classifier: not retried.
-3. tex_pop_gate (timed: under the lock, warm seed = build\exp\owner_seed).
+   2026-12-05: main (8cd7f3b: hdr, hudhd, charshadow, water) merged (301fbb8; menu.h row enum + progress.md conflicts
+   only); menu unit 473/0. build\exp\measure.ps1 -Tag pg4 (prepare_gate both 450 s + tex_pop_gate, one lock) queued
+   (integ holds the lock) -> build\exp\measure_pg4.txt.
+3. After pg4: on the merged tree run_tests, unit suites, m9_exact, gpu_diff_all, gfx_stress -Cold; notes; report.
 4. Final notes / progress entry, checkpoint complete, report.
 
 ## Findings / traps
