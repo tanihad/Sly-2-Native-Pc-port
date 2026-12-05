@@ -632,12 +632,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                         (uint8_t)(((st >> 12) & 1) ? R2G_CULL_FRONT : R2G_CULL_NONE) };
         if (in->mv) {                    /* (r2-m8) the motion vectors: pass A, its own depth surface passes, two channels */
             if (((st >> 13) & 1) || (d->mode & 3)) continue;
-            if (in->mv_static) {         /* (upscale) the static world moves with the camera: its motion comes from the depth */
-                const gpu_r2_entry* ent = (const gpu_r2_entry*)(fdata + o->ent_off);
-                if (d->entry < o->nent && o->ent_off + (size_t)(d->entry + 1) * sizeof(gpu_r2_entry) <= fdata_bytes &&
-                    !memcmp(ent[d->entry].m, in->mv_static, 64) && !memcmp(ent[d->entry].prev, in->mv_static + 16, 64))
-                    continue;
-            }
+            if (in->mv_skip && d->entry < o->nent && in->mv_skip[d->entry]) continue;   /* (upscale: moves with the camera) */
             r2g_state sm = { 0, 3, R2G_Z_GEQUAL, 0, s.cull };
             r2g_bind_pipe(R.d, R.mvpipe);
             r2g_bind_state(R.d, &sm);

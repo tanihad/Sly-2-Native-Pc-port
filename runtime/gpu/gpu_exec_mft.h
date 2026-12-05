@@ -1689,7 +1689,7 @@ static void mft_mv_pass(const gpu_front_frame_data* fd) {
             in.mft = 1; in.mv = 1; in.msaa = M.n; in.sx = M.rsx; in.sy = M.rsy;
             if (taa) {
                 in.jx = M.jit[0]; in.jy = M.jit[1];
-                in.mv_static = TA.cam_ok && !TA.mvall ? TA.cam : NULL;
+                in.mv_skip = TA.mvall ? NULL : taa_skip(fd, o);
             }
             int n = r2_render_segment(o, fd->data, fd->data_bytes, &in);
             if (taa) TA.mv_draws += (uint64_t)n;

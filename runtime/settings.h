@@ -99,6 +99,11 @@ typedef struct {
      * brightness of white: the picture's normal range, HUD, menus, movies); hdr_peak = auto (0, default: the display's
      * reported peak) | 300..10000 nits (the brightest highlights). runtime/gpu/gpu_hdr.h, notes/hdr.md */
     int hdr, hdr_paper, hdr_peak;
+    /* (upscale) [graphics] taa = off (0, default) | on (1): temporal anti-aliasing of modern frames - each frame's 3D moved
+     * by a sub-pixel jitter and blended with the reprojected earlier frames (runtime/gpu/gpu_taa.h, notes/taa.md); with a
+     * render scale below 100 % it also rebuilds the screen's resolution over several frames (temporal upscaling). Works
+     * with or without MSAA. Environment: PS2_TAA=0|1 (in the renderer) */
+    int taa;
 } ps2_settings_t;
 #define SETTINGS_MAX_OPTS 64
 enum { SETTINGS_LOOK_FAITHFUL, SETTINGS_LOOK_RETRO, SETTINGS_LOOK_REIMAGINED, SETTINGS_LOOK_N };   /* (0: a zeroed struct is Faithful) */

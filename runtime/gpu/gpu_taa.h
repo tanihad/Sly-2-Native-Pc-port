@@ -51,7 +51,11 @@ static struct {
     ID3D11RenderTargetView *prep_rtv, *mot_rtv[2], *hist_rtv[2];
     ID3D11ShaderResourceView *prep_srv, *mot_srv[2], *hist_srv[2];
     int rw, rh, ow, oh, cur, hist_ok;
-    uint64_t last_frame;                 /* M.frames of the last resolve (a gap: the history is stale) */
+    uint32_t r2f, last_r2f;              /* modern frames that drew 3D; at the last resolve (a gap: the history is stale) */
+    uint64_t last_grid;                  /* M.grid at the last resolve (a grid frame between: stale) */
+    float rc[16];                        /* the camera's clip -> last frame's clip (taa_camera) */
+    uint8_t skip[4096];                  /* the motion-vector pass: entries moving with the camera (taa_skip) */
+    uint64_t skipped, kept;
     ID3D11Buffer* cb;
     /* statistics */
     uint64_t frames, resets, mv_draws, cam_frames, sharp_frames;
@@ -124,6 +128,7 @@ static float taa_halton(uint32_t i, uint32_t b) {
 
 /* the frame's start (mft_plan, a modern frame): on or off, the jitter of a frame that draws 3D */
 static void taa_frame_begin(int has_r2) {
+    if (has_r2) TA.r2f++;
     TA.on = taa_enabled() && M.n >= 1;
     TA.mv_ok = 0;
     if (!TA.on) { TA.jx = TA.jy = 0.0f; memset(M.jit, 0, sizeof M.jit); return; }
@@ -179,7 +184,31 @@ static void taa_camera(void) {
     for (int j = 0; j < TA.ncand; j++) if (TA.cand[j].n >= 3 && (best < 0 || TA.cand[j].n > TA.cand[best].n)) best = j;
     if (best < 0) return;
     memcpy(TA.cam, TA.cand[best].m, sizeof TA.cam);
+    float inv[16];
+    if (!re_inv4(TA.cam, inv)) return;
+    re_mul4(inv, TA.cam + 16, TA.rc);    /* (row vectors: clip -> object = the world -> last frame's clip) */
     TA.cam_ok = 1;
+}
+/* the motion-vector pass: one byte per entry of segment o, 1 = it moved exactly as the camera did (its previous world x
+ * clip = its current one x the camera's clip -> last clip: the static world, whatever its own object matrix) - its motion
+ * comes from the depth; NULL: draw every entry */
+static const uint8_t* taa_skip(const gpu_front_frame_data* fd, const gpu_fop_r2* o) {
+    if (!TA.cam_ok || o->ent_off + (size_t)o->nent * sizeof(gpu_r2_entry) > fd->data_bytes) return NULL;
+    const gpu_r2_entry* ent = (const gpu_r2_entry*)(fd->data + o->ent_off);
+    uint32_t n = o->nent < sizeof TA.skip ? o->nent : (uint32_t)sizeof TA.skip;
+    if (n < o->nent) memset(TA.skip, 0, sizeof TA.skip);
+    for (uint32_t i = 0; i < n; i++) {
+        float p[16], mx = 0.0f, d = 0.0f;
+        re_mul4(ent[i].m, TA.rc, p);
+        for (int k = 0; k < 16; k++) {
+            float a = fabsf(ent[i].prev[k]), e = fabsf(p[k] - ent[i].prev[k]);
+            if (a > mx) mx = a;
+            if (e > d) d = e;
+        }
+        TA.skip[i] = d <= 1e-4f * mx;
+        if (TA.skip[i]) TA.skipped++; else TA.kept++;
+    }
+    return n == o->nent ? TA.skip : NULL;
 }
 
 static float taa_sharp(void) {
@@ -188,6 +217,14 @@ static float taa_sharp(void) {
 }
 /* (Reimagined's composite) its contrast-adaptive sharpening off while TAA sharpens after the resolve instead */
 static int taa_owns_sharpen(void) { return TA.on; }
+
+/* after each pass: its target and every source unbound (a view of a resource still bound as the target would be refused) */
+static void taa_unbind(void) {
+    ID3D11ShaderResourceView* none[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 40, 7, none);
+    ID3D11RenderTargetView* nr = NULL;
+    ID3D11DeviceContext_OMSetRenderTargets(gpu_rt.ctx, 1, &nr, NULL);
+}
 
 /* the resolve (at the resolve point, after light_post): the frame's picture with the history, then sharpened */
 static void taa_post(void) {
@@ -208,9 +245,10 @@ static void taa_post(void) {
         bd.ByteWidth = 16 * 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         if (FAILED(ID3D11Device_CreateBuffer(gpu_rt.dev, &bd, NULL, &TA.cb))) { TA.cb = NULL; prof_mark(pc); return; }
     }
-    int reset = !TA.hist_ok || M.frames > TA.last_frame + 2;
+    int reset = !TA.hist_ok || TA.r2f != TA.last_r2f + 1 || M.grid != TA.last_grid;
     if (reset) TA.resets++;
-    TA.last_frame = M.frames;
+    TA.last_r2f = TA.r2f;
+    TA.last_grid = M.grid;
     TA.frames++;
     int nx = TA.cur ^ 1;
     /* constants (taa.hlsl taa_cb) */
@@ -259,33 +297,30 @@ static void taa_post(void) {
     ID3D11DeviceContext_PSSetSamplers(gpu_rt.ctx, 0, 1, &smp);
     ID3D11BlendState* off = blend_state(BL_OFF, 15);
     int ms = z->n > 1 && !z->alias;
-    ID3D11ShaderResourceView* none[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
     /* 1. the motion per render pixel: the moving entries' vectors, the camera's from the depth elsewhere */
     lt_srv(40, have_mv ? M.mv_srv : NULL); lt_srv(41, z->srv);
     lt_pass(TA.prep_rtv, c->w, c->h, ms ? GPU_SH_ps_taa_prep1 : GPU_SH_ps_taa_prep0, off);
-    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 40, 7, none);
+    taa_unbind();
     /* 2. exact draws beside a moving object at its depth (its outlines) move with it */
     lt_srv(46, TA.prep_srv);
     lt_pass(TA.mot_rtv[nx], c->w, c->h, GPU_SH_ps_taa_dilate, off);
-    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 40, 7, none);
+    taa_unbind();
     /* 3. the resolve into the new history */
     lt_srv(42, c->psrv); lt_srv(43, TA.hist_srv[TA.cur]); lt_srv(44, TA.mot_srv[nx]); lt_srv(45, TA.mot_srv[TA.cur]);
     lt_pass(TA.hist_rtv[nx], c->pw, c->ph, GPU_SH_ps_taa_resolve, off);
-    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 40, 7, none);
+    taa_unbind();
     /* 4. sharpened onto the picture (RGB) */
     lt_srv(43, TA.hist_srv[nx]);
     lt_pass(c->prtv, c->pw, c->ph, GPU_SH_ps_taa_sharpen, blend_state(BL_OFF, 7));
-    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 40, 7, none);
-    ID3D11RenderTargetView* nr = NULL;
-    ID3D11DeviceContext_OMSetRenderTargets(gpu_rt.ctx, 1, &nr, NULL);
+    taa_unbind();
     if (sh > 0.0f) TA.sharp_frames++;
     TA.cur = nx;
     TA.hist_ok = 1;
     if (TA.log && TA.frames % 600 == 1)
         gpu_log("taa: %llu frames (%llu history resets), jitter %.3f %.3f (index %u), camera from the depth in %llu, motion %s "
-                "(%llu draws), render %dx%d -> %dx%d, %d samples, sharpen %.2f", (unsigned long long)TA.frames,
+                "(%llu draws; entries moving with the camera %llu, others %llu), render %dx%d -> %dx%d, %d samples, sharpen %.2f", (unsigned long long)TA.frames,
                 (unsigned long long)TA.resets, TA.jx, TA.jy, TA.idx, (unsigned long long)TA.cam_frames, have_mv ? "on" : "off",
-                (unsigned long long)TA.mv_draws, c->w, c->h, c->pw, c->ph, z->n, sh);
+                (unsigned long long)TA.mv_draws, (unsigned long long)TA.skipped, (unsigned long long)TA.kept, c->w, c->h, c->pw, c->ph, z->n, sh);
     /* the executor's bindings are stale now */
     X.mode = 0;
     X.b_ct = X.b_zt = -1;

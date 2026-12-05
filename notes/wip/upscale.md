@@ -22,9 +22,17 @@ scale < 100 %; evaluate FSR 2/3 / DLSS / XeSS (no download). Owner: very sensiti
 - Reimagined histories: their picture -> NDC mappings (rndc, light_proj view) take the jitter (content at p = scene at
   p - j), so their reprojection stays consistent.
 
+- First version (d18ae81 + later): gpu_taa.h (jitter, camera from the frame's entries, MV pass skipping entries that
+  move with the camera, prep / dilate / resolve / sharpen passes in shaders/taa.hlsl), mft.hlsl m_jit, r2 viewport
+  jitter, light_proj / reim rndc jitter, reim CAS off while TAA sharpens; R8P_TAA = 65536, PR_TAA "taa".
+- Settings graphics.taa (off default, not in presets yet), gfx.c -> gpu_taa_config, menu row "Temporal anti-aliasing".
+- Tools: scripts\taa_measure.ps1 (ab / dump on the stability paths), scripts\taa_compare.c (error vs a supersampled
+  reference, ghost energy).
+
 ## Next
-- Implement jitter + TAA pass + MV prep; env PS2_TAA; in-run A/B bit.
-- Measure; settings / menu; notes/taa.md; gates.
+- Check pictures (bug fixed: SRVs refused while the same texture was still the RTV -> black).
+- Measure (ab shimmer, compare vs 200 % reference, ghosting), tune; cost A/B with the lock; upscaling 67 / 75 %.
+- Presets decision; notes/taa.md; FSR/DLSS evaluation; gates.
 
 ## Findings / traps
 - The MV pass leaves exact draws (sky, outlines, particles) at 0: outline pixels of a moving character get no motion

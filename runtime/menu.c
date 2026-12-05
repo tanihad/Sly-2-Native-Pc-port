@@ -273,6 +273,7 @@ static void build_choices(int id, choices* c) {
         add(c, 3, "Both");
         break;
     case MENU_ROW_TVFX:
+    case MENU_ROW_TAA:                   /* (upscale) */
         add(c, 0, "Off");
         add(c, 1, "On");
         break;
@@ -494,6 +495,7 @@ static int row_opt(int id) {
     case MENU_ROW_RENDERER: return m_opt("graphics", "renderer");
     case MENU_ROW_RMODE: return m_opt("graphics", "renderer_mode");
     case MENU_ROW_MSAA: return m_opt("graphics", "msaa");
+    case MENU_ROW_TAA: return m_opt("graphics", "taa");
     case MENU_ROW_LIGHTING: return m_opt("graphics", "lighting");
     case MENU_ROW_TEXTURES: return m_opt("graphics", "textures");
     case MENU_ROW_SCALE: return m_opt("graphics", "render_scale");
@@ -856,6 +858,14 @@ static int build_rows(int page, menu_row* rows) {
         else if (!modern_pct) disable(r, modern_only);
         retro_lock(r);
         if (r && retro_view()) { snprintf(r->value, sizeof r->value, "Off"); r->changed = 0; }   /* (no multisampling then) */
+        choice_row(rows, &n, MENU_ROW_TAA, "Temporal anti-aliasing",
+                   "Smooths edges and shimmer over several frames, together with the anti-aliasing above. With a resolution "
+                   "scale below 100% it also rebuilds your screen's full sharpness from several frames: more frames per second.");
+        r = last(rows, n);
+        if (!gpu) disable(r, gpu_only);
+        else if (!modern_pct) disable(r, modern_only);
+        retro_lock(r);
+        if (r && retro_view()) { snprintf(r->value, sizeof r->value, "Off"); r->changed = 0; }
         choice_row(rows, &n, MENU_ROW_OUTLINES, "Outlines",
                    "The cel-shading outlines. Original: as the game drew them, one original pixel wide (bolder at high "
                    "resolutions). Thin: fine lines at your screen's resolution.");
