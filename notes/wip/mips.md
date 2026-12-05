@@ -43,12 +43,21 @@ Reimagined surely, Faithful only a pure sampling-quality change, Retro off.
 - Decision: Faithful gets it too (pure sampling change: level 0 / close-ups identical, only LOD choice + mip filter);
   PS2_TEX_MIPS_F=0 keeps Faithful at 0.1.1359. Env renamed: PS2_TEX_LOD (-0.25), PS2_TEX_LOD_N (0).
 
+- Pan shot: rxA0 = no camera motion (dead zone), rxC0 ~8 px per picture, **rxB0 ~2.5 px** (default). View: the ep1
+  hub square (theatre, fountain, houses) past Sly on the balcony.
+- Gates (correctness, final code abb3378 + docs): run_tests 16/16; units 27/28 (`shot` fails: the known flake, also on
+  main's exe per notes/wip/charshadow.md); gpu_diff_all 28/28; m9_exact S1+S3 -Game all identical (base
+  build\mips\base\gs_replay.exe).
+
 ## In progress
 
-- Pan shot diag (mips_ab -Shot pan, rxA0) to check view / speed; then the timed A/B pan runs under the lock.
+- build\mips\batch.ps1 (local): ONE lock session - pan A/B Reimagined + Faithful, cost (ab-gpu), reim_stability_gate
+  warm + -Cold, tex_pop_gate, reim_shadow_gate -Runs 3, gfx_stress_gate -Cold; results build\mips\batch.log. The lock
+  is contested (integ / fastload re-take it within the 60 s poll): waited 1 h+.
+- r2_sweep Faithful + Reimagined (ep1, ep3, m2_boardroom x tfo, tfb, mf) running.
 
 ## Next
 
-1. Game A/B (lock) pan Reimagined + Faithful, -Seconds 900; check a picture pair up close for blur.
+1. Fill GAME_RESULTS_PENDING in notes/enhanced-textures.md from batch.log; gates line.
 3. Cost (lock): light_shots -Phase 24 -Fps unlimited PS2_GPU_AB_R8=1048576 -> ab-gpu / ab-worst.
 4. Gates, notes section in notes/enhanced-textures.md + settings.md (aniso by Quality).
