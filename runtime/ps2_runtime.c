@@ -615,6 +615,8 @@ static int dump_wanted(uint32_t vb) {
            (!dump_from_rec || (gs_record_first && vb >= gs_record_first));
 }
 
+int ps2_dump_wanted(uint32_t vb) { return dump_wanted(vb); }   /* (fastload.c: a dumped VBlank's picture is never dropped) */
+
 static void dump_picture(const uint32_t* frame, int w, int h, int stride, uint32_t vb, int content43);
 
 /* the GPU renderer's read-back of a picture (its dump thread) */

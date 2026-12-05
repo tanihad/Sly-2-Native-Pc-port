@@ -226,7 +226,7 @@ static int64_t vsync_qpc_now;                           /* GS thread: the due ti
 void gs_set_vsync_time(int64_t qpc) { vsync_time = qpc; }
 int64_t gs_vsync_qpc(void) { return vsync_qpc_now; }
 
-int fastload_vsync_drop(void) __attribute__((weak));   /* (fastload.c: loads do not wait for loading-screen pictures) */
+int fastload_vsync_drop(uint32_t vblank) __attribute__((weak));   /* (fastload.c: loads do not wait for loading-screen pictures) */
 
 void gs_queue_vsync(uint32_t vblank) {
     EE_WAIT_WORKER();
@@ -234,7 +234,7 @@ void gs_queue_vsync(uint32_t vblank) {
     /* at most one picture in flight: wait for the previous VBlank's to be presented (pc-fps2: two in flight, also with
      * a 32 MB queue, measured no faster - the GPU frontend thread is the limit then) */
     uint32_t done = atomic_load_explicit(&vsync_done, memory_order_acquire);
-    if (vsync_queued != done && fastload_vsync_drop && !gs_recording && fastload_vsync_drop()) {   /* (fastload) */
+    if (vsync_queued != done && fastload_vsync_drop && !gs_recording && fastload_vsync_drop(vblank)) {   /* (fastload) */
         publish();                                      /* (a load: the newer picture comes next) */
         return;
     }

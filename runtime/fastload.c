@@ -10,12 +10,14 @@
  *     image classes), or
  *   - a level load runs (between the load patches) and, with Reimagined textures, the level's own list of AI images is
  *     ready (gpu_ai_level_ready) - otherwise the load keeps its old pace and the preloads their time (no pop-in);
- * never while a movie plays (its pictures are paced by the VBlanks), while frames are dumped or GS-recorded. The game
+ * never while a movie plays (its pictures are paced by the VBlanks), for a VBlank whose picture is dumped (PS2_DUMP_FRAMES)
+ * or while GS-recording. The game
  * sees nothing of it: its VBlank interrupts, semaphores and clock are unchanged; only fewer loading-screen pictures. */
 #include "ps2_internal.h"
 #include "settings.h"
 
 #include <stdlib.h>
+#include <string.h>
 #include <windows.h>
 
 int gpu_ai_level_ready(uint32_t* frame) __attribute__((weak));   /* (gpu_tex_ai.h) */
@@ -27,15 +29,17 @@ static volatile LONG64 dropped;
 static int fastload_on(void) {
     if (on < 0) {
         const char* e = getenv("PS2_FASTLOAD");
-        on = !(e && *e == '0') && !getenv("PS2_DUMP_FRAMES");
-        if (!on) fprintf(stderr, "[fastload] off (%s): the EE waits for every loading-screen picture\n", e && *e == '0' ? "PS2_FASTLOAD=0" : "frame dumps");
+        on = !(e && *e == '0');
+        if (!on) fprintf(stderr, "[fastload] off (PS2_FASTLOAD=0): the EE waits for every loading-screen picture\n");
     }
     return on;
 }
 
 /* (gs_thread.c, EE thread, at a VBlank whose previous picture is still in flight) 1 = do not queue this one */
-int fastload_vsync_drop(void) {
-    if (fastload_on() <= 0 || in_movie) return 0;
+int ps2_dump_wanted(uint32_t vb);
+
+int fastload_vsync_drop(uint32_t vblank) {
+    if (fastload_on() <= 0 || in_movie || ps2_dump_wanted(vblank)) return 0;
     int ok = !loads_seen;              /* (the start-up) */
     if (!ok && in_load) {
         ok = 1;
