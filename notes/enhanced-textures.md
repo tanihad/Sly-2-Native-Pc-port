@@ -110,7 +110,9 @@ build\gen\gpu_shaders.h); the 19 new ones (12 R2 PS, 2 MFT PS, 5 CS) are only us
 
 PS2_TEX=0|1 (wins over the setting), PS2_TEX_UP=0 (mips + anisotropic of the original images only), PS2_TEX_SCALE=2|4|8,
 PS2_TEX_SHARP, PS2_TEX_SIGMA_C / _SIGMA_A, PS2_TEX_EDGE, PS2_TEX_FLAT / _DETAIL, PS2_TEX_DEDITHER=0..1 (0: off),
-PS2_TEX_DD_RANGE (40), PS2_TEX_DD_DENSE (4), PS2_TEX_DD_SHARP (1), PS2_TEX_ANISO=1..16, PS2_TEX_BIAS,
+PS2_TEX_DD_RANGE (40), PS2_TEX_DD_DENSE (4), PS2_TEX_DD_SHARP (1), PS2_TEX_ANISO=1..16 (wins over the Quality's),
+PS2_TEX_BIAS (0.1.1359's -0.75: with PS2_TEX_MIPS=0), (mips) PS2_TEX_MIPS=0, PS2_TEX_MIPS_F=0, PS2_TEX_LOD (-0.25),
+PS2_TEX_LOD_N (0), PS2_TEX_MIPF=0|1,
 PS2_TEX_MB, PS2_TEX_FRAME, PS2_TEX_HD=0, PS2_TEX_DUMP=1|2, PS2_TEX_LOG=1, PS2_TEX_SPLIT=1 (Enhanced right of the middle),
 PS2_TEX_DBG=1 (enhanced texels red: coverage) / 2 (grey by class), PS2_TEX_STATS=1 (every texture's format and use).
 In-run A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=128 (R8P_TEX), PS2_GPU_AB_LOG=1 logs the phase switches; the ab-gpu line
@@ -172,6 +174,68 @@ wooden houses), m2_boardroom: <scene>_original.png / _enhanced.png (2560 x 1440,
 region of each, 2x, Original left); ep6_hub_ground_*: the planks and barrel. What shows: wood grain, boards and window
 frames crisp (ep6), leaf outlines on ep1's vine wall, legible signs (ep1's menu board), crisp tile grout (m2), smooth
 alpha edges on ep3's hanging moss; no halos, no ringing, no fringes along cut-outs.
+
+## Distant surfaces: LOD bias, mip filter, anisotropic by Quality (next/mips, 2026-12-05)
+
+Owner request: distant ground, roofs and walls alias and shimmer in motion, worse with the 4x AI textures. What existed
+already (since next/tex): every enhanced / AI / BC7 image has a full mip chain (cs_et_mip, coverage-preserving alpha
+for alpha-tested images: cs_et_cov / cs_et_store; the BC7 encoder takes every level), sampled with SampleGrad on the
+S/Q, T/Q derivatives, trilinear + 16x anisotropic. The cache (x4plus-v3) holds level 0 only and the mips are built at
+load, so nothing about the cache changes. What made it shimmer:
+
+1. **LOD bias -0.75** (e_ps.x = 2^-0.75): the hardware picked a level ~1.7x finer than the pixel's footprint, so the
+   crisp 4x images (unsharp mask, AI clarity) put detail above the pixel's Nyquist on screen - it crawls when the camera
+   moves. The surface maps (Reimagined's normals) used the same bias: an aliased normal makes the lighting sparkle.
+2. **The cubic mip filter** (4 taps, half-way Catmull-Rom) passes 55 % at 3/4 of the source's Nyquist: part of every
+   level is a false pattern folded down from the level above.
+
+Now (both looks that draw these images; Retro uses the exact renderer and never samples them):
+- **Colour at LOD bias -0.25** (PS2_TEX_LOD), **surface maps at 0** (PS2_TEX_LOD_N), etex.hlsli `e_ps.x` / new
+  `e_ps2.x`; gpu_tex.h `et_bind_ps`.
+- **6-tap windowed-sinc mips** (Lanczos 3 at the half-way points; tex.hlsl `cs_et_mip`, job flag 8; PS2_TEX_MIPF=0 the
+  cubic): 95 % at half the new Nyquist, ~50 % at it, <= 9 % above; still clamped to the 2 x 2's range (no halos). Alpha
+  stays the box average (the coverage scaling's basis), so cut-outs (foliage, fences) keep their coverage as before.
+- **Anisotropic by the Quality** (gfx.c `gpu_tex_aniso_config`, samplers re-made live): Low off (its textures are
+  Original anyway), Medium 8x, High / Ultra / Custom 16x (the owner's custom set: 16x, as before). PS2_TEX_ANISO wins.
+- Not touched: level 0 and everything magnified (close-ups are the same image as before); the exact path's own GS
+  sampling (gs.hlsl SPEC_NOLOD); textures with the game's own GS mipmaps (MXL > 0) are not in the decoded cache
+  (gpu_exec.c td check), so they never get an image (Sly 2 does not use them); render targets, CLUT-animated / data /
+  region / nearest textures, the HUD and 2D (phase B sprites, DF_HUDHD) never reach et_sample.
+- Video memory: unchanged (the mip levels already existed: the 790 MB of classes include them).
+
+**Faithful**: gets the same sampling - it is a pure sampling-quality change (no texel changes at level 0, close-ups
+identical; only which level a distant pixel reads and how the levels are filtered). PS2_TEX_MIPS_F=0 keeps Faithful at
+0.1.1359's sampling; PS2_TEX_MIPS=0 puts everything back (bias -0.75 on images and maps, cubic mips, 16x at every
+Quality). In-run A/B: `PS2_GPU_AB=<n> PS2_GPU_AB_R8=1048576` (R8P_MIPS: the bias, 0.1.1359's in A phases; the mip
+filter is built once and is the same in both phases).
+
+**Measuring** - two tools:
+- `scripts/mip_sim.c` (offline, deterministic): a ground plane at a grazing angle under a slowly moving camera, rendered
+  from one texture with the game's mip filters and a D3D11-like trilinear + anisotropic footprint (N = min(ceil(major /
+  minor), max) taps at LOD log2(major / N) + bias), against a 16 x 16 box-supersampled reference. flicker = the temporal
+  second difference of the error to the reference (crawl the ideal picture does not have); error = RMS to the reference;
+  detail = mean |Laplacian| over the reference's (1 = as sharp as ideal, above = aliasing, below = blur). Run on the 16
+  most detailed AI images of the owner's cache (512 x 512, converted to BMP), 32 frames, 320 x 180:
+
+| config | far: flicker | error | detail | near: flicker | error | detail |
+|---|---|---|---|---|---|---|
+| 0.1.1359 (cubic, -0.75, 16x) | 1.339 | 4.31 | 1.26 | 1.736 | 2.55 | 1.26 |
+| cubic, -0.25 | 0.873 | 2.22 | 1.06 | 0.710 | 1.12 | 1.08 |
+| **sinc, -0.25, 16x (new)** | **0.819** | **2.06** | **1.02** | **0.578** | **0.89** | **1.04** |
+| sinc, -0.25, 8x (Medium) | 0.819 | 2.10 | 1.00 | 0.578 | 0.89 | 1.04 |
+| sinc, 0 | 0.750 | 1.54 | 0.91 | 0.660 | 1.04 | 0.92 |
+| sinc, -0.5 | 1.015 | 3.08 | 1.13 | 1.076 | 1.60 | 1.15 |
+| sinc, 0, no anisotropic | 1.038 | 6.67 | 0.37 | 2.397 | 4.58 | 0.54 |
+
+  -0.25 is the bias whose detail matches the ideal picture (1.02 / 1.04: no blur) with 0.61x the crawl in the far half
+  and 0.33x in the near half; 0 is a little calmer far away but 9 % softer than ideal; the sinc chain beats the cubic at
+  every bias. The 0.1.1359 sampling is 26 % "sharper than ideal" - that excess is the shimmer.
+- `scripts/mips_ab.ps1` (the game, in-run A/B on the owner's settings, deterministic pad path; -Shot pan: ep1 hub, Sly
+  stands, the camera turns slowly (rxB0, ~2.5 px per picture); orbit / trees: reim_stability_gate's paths) -
+  stability_check at 2 x 2 blocks in a far (y 0.12..0.5) and a near (0.6..1) region plus `detail` (new argv[10]).
+  The orbit path moves too fast for a pixel-scale measure (legitimate change everywhere) and passes close walls.
+
+GAME_RESULTS_PENDING
 
 **Known limits**: the HUD, text, menus and particles keep the PS2's sampling (by design); Reference / integer-grid frames
 (Modern with an exact multiple, menus, loading screens) are never enhanced; FST (fixed-point UV) exact triangles and

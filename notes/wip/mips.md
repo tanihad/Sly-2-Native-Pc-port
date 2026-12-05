@@ -30,14 +30,25 @@ Reimagined surely, Faithful only a pure sampling-quality change, Retro off.
   horizon silhouettes, the fountain's water, a cloth awning.
 - Local helper build\mips\locked.ps1 -Cmd "..." -Log file: runs under the GPU lock.
 
+- Game A/B o1 (orbit, 300 pictures, bias 0 + sinc; under the lock): far flicker 0.946x, detail 0.865x at 2x2 blocks -
+  the orbit is too fast (legit pixel-scale change everywhere) and passes close walls; not a shimmer measure. The other
+  four runs of that batch produced no pictures: the PC is overloaded (6 jobs, our process's VRAM budget ~1.4 GB, "no
+  room for the net", tex-build 100+ ms, ~6-18 VBlanks/s): runs need -Seconds 600-900.
+- scripts/mip_sim.c (abb3378): offline simulator - ground plane, slow camera, 16 most detailed AI cache images
+  (build\mips\simtex), D3D11-like trilinear + aniso vs a 16x16 supersampled reference. Averages (build\mips\sim_all_keep.txt):
+  old (cubic, -0.75, 16x) far flicker 1.339 / error 4.31 / detail 1.26, near 1.736 / 2.55 / 1.26; sinc -0.25: far
+  0.819 / 2.06 / 1.02, near 0.578 / 0.89 / 1.04; sinc 0: 0.750 / 1.54 / 0.91, near 0.660 / 1.04 / 0.92; cubic -0.25
+  0.873 / 2.22 / 1.06. Chosen: colour -0.25 from the sinc chain (detail = the ideal's, flicker 0.61x far, 0.33x near),
+  maps 0. 8x vs 16x: same flicker, error 2.10 vs 2.06.
+- Decision: Faithful gets it too (pure sampling change: level 0 / close-ups identical, only LOD choice + mip filter);
+  PS2_TEX_MIPS_F=0 keeps Faithful at 0.1.1359. Env renamed: PS2_TEX_LOD (-0.25), PS2_TEX_LOD_N (0).
+
 ## In progress
 
-- A/B runs under the lock (orbit -Keep tag o1, trees t1): log build\mips\ab1.log.
+- Pan shot diag (mips_ab -Shot pan, rxA0) to check view / speed; then the timed A/B pan runs under the lock.
 
 ## Next
 
-1. Read A/B; try PS2_TEX_BIAS_R -0.25 / -0.5, PS2_TEX_MIPF=0 (cubic) to separate bias vs mip filter; check pictures
-   (blur up close).
-2. Faithful A/B with PS2_TEX_MIPS_F=1 for the report (default: Faithful unchanged).
+1. Game A/B (lock) pan Reimagined + Faithful, -Seconds 900; check a picture pair up close for blur.
 3. Cost (lock): light_shots -Phase 24 -Fps unlimited PS2_GPU_AB_R8=1048576 -> ab-gpu / ab-worst.
 4. Gates, notes section in notes/enhanced-textures.md + settings.md (aniso by Quality).

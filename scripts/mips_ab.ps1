@@ -9,7 +9,7 @@
 #   -Look faithful: the same in Faithful.  -Shot pan (default): ep1 hub, Sly stands, the camera turns slowly (-Stick: rx value).
 #   -Seconds: the run's length (a loaded GPU makes the game slow; the pictures are the same at any speed). -Extra "K=V;..": env for both.
 # Dumps are deleted unless -Keep (2560 x 1440 BMPs: ~15 MB each). Needs the GPU measurement lock (the caller's job).
-param([ValidateSet('orbit', 'trees', 'pan')][string]$Shot = 'pan', [string]$Stick = 'A0', [int]$Seconds = 600, [int]$Frames = 300, [int]$Phase = 6, [double]$Thr = 4,
+param([ValidateSet('orbit', 'trees', 'pan')][string]$Shot = 'pan', [string]$Stick = 'B0', [int]$Seconds = 600, [int]$Frames = 300, [int]$Phase = 6, [double]$Thr = 4,
       [string]$Tag = '', [string]$Extra = '', [string]$Look = 'reimagined', [switch]$Keep, [int]$Block = 2)
 $wt = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'project.ps1')
