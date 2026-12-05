@@ -72,6 +72,8 @@ typedef struct {
     int fullscreen_res;          /* [display] resolution: the display mode of Fullscreen: 0 = desktop (default) | w << 16 | h */
     int game_invert_binocucom;   /* [game] invert_binocucom: the game's own "Invert Binocucom Controls" (off default) */
     int game_invert_turret;      /* [game] invert_turret: the game's own "Invert Turret Controls" (off default) */
+    int intro_skip;              /* (fastload) [game] intro: skip (default: the legal screen and the opening go straight to the
+                                 * title screen) | show. Environment PS2_INTRO=show|skip (runtime/intro.c, notes/loading.md) */
     int game_speakers;           /* [audio] speakers: the game's own Speakers: stereo (0, default) | mono (1) | surround (2) */
     int ini_version;             /* (pc-menu2) [settings] version: the defaults the file was written with (0: older files) */
     int renderer_modern;         /* (r2-m1) [graphics] renderer_mode = reference (0: the exact GS renderer draws

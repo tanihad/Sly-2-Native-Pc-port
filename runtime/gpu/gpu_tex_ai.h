@@ -1016,6 +1016,15 @@ static int ra_file_of(ra_item* it) {
     return 0;
 }
 static uint64_t ra_fkey(const ra_item* it) { return it->hash ^ (it->alias ? RA_REFBIT : 0ull); }
+/* (fastload) Is the current level's own list ready (runtime/intro.c holds the skipped opening until the title's images are
+ * built, so the title screen never shows textures still changing)? ra_level_frame checks it every frame until it is: the
+ * list read and queued, and none of its records' images still queued, decoding or decoded but not built (an image that
+ * cannot come - no file, excluded, failed, deferred while shown - does not count). Read by other threads. */
+static volatile LONG ra_own_ready, ra_ready_frame;   /* ready flag, the frame (ra_frame_pub) it was last evaluated in */
+static uint32_t ra_pre_own;                        /* the level's own records at the head of RQ.pre (the title: before the last level's) */
+static volatile LONG ra_uses_pub, ra_frame_pub;   /* (fastload) the last frame's art uses (0: no 3D) and its number */
+int gpu_art_uses(uint32_t* frame) { if (frame) *frame = (uint32_t)ra_frame_pub; return (int)ra_uses_pub; }
+int gpu_ai_level_ready(uint32_t* frame) { if (frame) *frame = (uint32_t)ra_ready_frame; return (int)ra_own_ready; }
 /* queue item i for a loader (q 0: on demand, 1: preload); its state is RI_LOAD */
 static void ra_load_push(int32_t i, int q) {
     EnterCriticalSection(&RA.cs);
@@ -1554,7 +1563,7 @@ static void ra_pre_line(const char* why) {
 /* (ra_frame) the level: a change reads its list and queues its images; the list is written now and then */
 static void ra_level_frame(uint32_t uses) {
     RQ.uses_last = uses;
-    if (RQ.on <= 0 || !RQ.nth) return;
+    if (RQ.on <= 0 || !RQ.nth) { ra_own_ready = 1; ra_ready_frame = (LONG)ra_frame_pub; return; }   /* (fastload) nothing to wait for */
     uint32_t w = ra_world_now();
     if (w != RQ.world) {
         if (RA.log || RP.on > 0) ra_pre_line("level left: ");
@@ -1564,6 +1573,7 @@ static void ra_level_frame(uint32_t uses) {
             if (lw) { *lw = w; ra_job j = { RJ_MANI, -1, lw, 0xFFFFFFFFu, 0, 0, 0 }; ra_push(j); }
         }
         RQ.world = w; RQ.wframe = ET.frame; RQ.nrec = 0; RQ.n_new = 0;
+        ra_own_ready = 0; ra_pre_own = 0;   /* (fastload) */
         if (RQ.set) memset(RQ.set, 0, 2u * RA_RECN * sizeof *RQ.set);
         free(RQ.pre); RQ.pre = NULL; RQ.npre = RQ.ipre = 0;
         EnterCriticalSection(&RA.cs);
@@ -1578,6 +1588,7 @@ static void ra_level_frame(uint32_t uses) {
         uint32_t n = RQ.mn;
         ra_rec* r2 = RQ.mbuf2;
         uint32_t n2 = RQ.mn2, lw = RQ.last_world;
+        ra_pre_own = r ? n : 0;          /* (fastload) */
         RQ.mbuf = NULL; RQ.mbuf2 = NULL; RQ.mstate = 0;
         LeaveCriticalSection(&RA.cs);
         for (uint32_t k = 0; r && k < n; k++) ra_rec_add(&r[k]);
@@ -1610,6 +1621,23 @@ static void ra_level_frame(uint32_t uses) {
     }
     if (RQ.dirty && ET.frame - RQ.saved > 3600) ra_level_flush();
     if ((RA.log || RP.on > 0) && ET.frame % 1200 == 0) ra_pre_line("");
+    if (!ra_own_ready) {                 /* (fastload) the level's own list ready? */
+        int ready = !RQ.mstate && RQ.ipre >= ra_pre_own;
+        for (uint32_t k = 0; ready && RQ.pre && k < ra_pre_own; k++) {
+            const ra_rec* r = &RQ.pre[k];
+            if (r->lw > 8 || r->lh > 8) continue;
+            et_slot* s = et_slot_of(et_map_find(r->key));
+            if (s && (s->ai || s->hd)) continue;
+            int32_t i = ra_find(r->key, 0);
+            if (i >= 0 && (RA.it[i].st == RI_LOAD || RA.it[i].st == RI_DECODE || RA.it[i].st == RI_LOADED)) ready = 0;
+        }
+        if (ready) {
+            ra_own_ready = 1;
+            if (RA.log || RP.on > 0) gpu_log("ai-pre: frame %u level %u: its %u listed images are ready (%u frames after the change)", ET.frame, w,
+                                             ra_pre_own, ET.frame - RQ.wframe);
+        }
+    }
+    ra_ready_frame = (LONG)ra_frame_pub;
 }
 
 /* build the image in upload region r over the Enhanced image of item i (its slot); -1: not now (it is shown: deferred) */
@@ -1886,9 +1914,11 @@ static void ra_frame(int* bound) {
     ID3D11DeviceContext* c = gpu_rt.ctx;
     uint32_t uses = ET.uses;             /* (tex-prebuild) the last frame's art uses: 0 = no 3D (loading, menus) */
     ET.uses = 0;
+    ra_uses_pub = (LONG)uses; ra_frame_pub++;   /* (fastload) PS2_LOAD_LOG */
     ra_pop_frame(uses);
     if (!ra_init()) {
         if (!RA.failed) { gpu_log("ai: cannot create the Reimagined textures' resources: Faithful's textures"); RA.failed = 1; }
+        ra_own_ready = 1; ra_ready_frame = (LONG)ra_frame_pub;   /* (fastload) nothing to wait for */
         return;
     }
     ra_level_frame(uses);

@@ -24,6 +24,7 @@
 #include "gif_parse.h"
 #include "movie_layer.h"
 
+#include <intrin.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <windows.h>
@@ -60,6 +61,11 @@ static void publish(void) {
     if (atomic_load_explicit(&gs_sleeping, memory_order_seq_cst)) WakeByAddressSingle((PVOID)&q_wr);
 }
 
+/* (fastload) the EE's waits for the GS thread by reason (TSC ticks): 0 queue full, 1 sync, 2 previous picture not presented;
+ * read by load_log.c (PS2_LOAD_LOG) */
+static uint64_t ee_wait_ticks[3];
+void gs_wait_totals(uint64_t out[3]) { for (int k = 0; k < 3; k++) out[k] = ee_wait_ticks[k]; }
+
 static void (*wait_hook)(void);
 void gs_set_wait_hook(void (*fn)(void)) { wait_hook = fn; }
 
@@ -93,7 +99,9 @@ static slot* reserve(uint32_t n) {
         if ((int32_t)(room_end - (wr_local + pad + n)) >= 0) break;
         publish();                                      /* full: let the GS thread catch up */
         int prev = perf_enter(PERF_GSWAIT);
+        uint64_t w0 = __rdtsc();
         ee_wait_change(&q_rd, rd);
+        ee_wait_ticks[0] += __rdtsc() - w0;
         perf_leave(prev);
     }
     if (pad) {
@@ -189,10 +197,12 @@ void gs_sync(void) {
     publish();
     uint32_t rd = atomic_load_explicit(&q_rd, memory_order_acquire);
     int prev = perf_enter(PERF_GSWAIT);
+    uint64_t w0 = __rdtsc();
     while (rd != wr_local) {
         ee_wait_change(&q_rd, rd);
         rd = atomic_load_explicit(&q_rd, memory_order_acquire);
     }
+    ee_wait_ticks[1] += __rdtsc() - w0;
     perf_leave(prev);
     synced_at = wr_local;
 }
@@ -216,17 +226,25 @@ static int64_t vsync_qpc_now;                           /* GS thread: the due ti
 void gs_set_vsync_time(int64_t qpc) { vsync_time = qpc; }
 int64_t gs_vsync_qpc(void) { return vsync_qpc_now; }
 
+int fastload_vsync_drop(void) __attribute__((weak));   /* (fastload.c: loads do not wait for loading-screen pictures) */
+
 void gs_queue_vsync(uint32_t vblank) {
     EE_WAIT_WORKER();
     gs_record_vsync(vblank);                            /* PS2_GS_RECORD (gs_record.c) */
     /* at most one picture in flight: wait for the previous VBlank's to be presented (pc-fps2: two in flight, also with
      * a 32 MB queue, measured no faster - the GPU frontend thread is the limit then) */
     uint32_t done = atomic_load_explicit(&vsync_done, memory_order_acquire);
+    if (vsync_queued != done && fastload_vsync_drop && !gs_recording && fastload_vsync_drop()) {   /* (fastload) */
+        publish();                                      /* (a load: the newer picture comes next) */
+        return;
+    }
     if (vsync_queued != done) {
         publish();
         int prev = perf_enter(PERF_GSWAIT);
+        uint64_t w0 = __rdtsc();
         while ((done = atomic_load_explicit(&vsync_done, memory_order_acquire)) != vsync_queued)
             ee_wait_change(&vsync_done, done);
+        ee_wait_ticks[2] += __rdtsc() - w0;
         perf_leave(prev);
     }
     uint32_t slots = 1 + GS_PRIV_SNAPSHOT * 8 / 16;

@@ -22,6 +22,7 @@ ps2_settings_t ps2_settings = {
     .lighting_enhanced = 1,              /* (light: Balanced) */
     .textures_enhanced = 1,              /* (tex: Balanced) */
     .hdr = 1,                            /* (hdr: only while Windows' HDR is on for the game's display) */
+    .intro_skip = 1,                     /* (fastload) straight to the title screen */
 };
 const char* const settings_scaler_names[SETTINGS_SCALER_N] = { "auto", "point", "box", "lanczos", "catmull-rom", "bilinear" };
 const char* const settings_preset_names[SETTINGS_PRESET_N] = { "original", "low", "medium", "high", "ultra", "custom" };
@@ -44,6 +45,7 @@ static const char* const n_msaa[] = { "off", "2x", "4x", "8x" };  /* (r2-m8) */
 static const char* const n_lighting[] = { "original", "enhanced" };   /* (light) */
 static const char* const n_textures[] = { "original", "enhanced" };   /* (tex) */
 static const char* const n_look[] = { "faithful", "retro", "reimagined" };   /* (menu) */
+static const char* const n_intro[] = { "show", "skip" };   /* (fastload) */
 
 #define OFF(f) ((int)offsetof(ps2_settings_t, f))
 #define BOOL_(sec, key, f, flags, apply, def) { sec, key, SET_BOOL, flags, apply, OFF(f), 0, 1, def, NULL, NULL, NULL }
@@ -120,6 +122,8 @@ static const settings_opt opts[] = {
     { "game", "disc", SET_STRING, SET_STATE, SET_APPLY_NONE, OFF(disc), 0, 0, 0, NULL, NULL, NULL },
     BOOL_("game", "invert_binocucom", game_invert_binocucom, SET_LIVE, SET_APPLY_GAME, 0),
     BOOL_("game", "invert_turret", game_invert_turret, SET_LIVE, SET_APPLY_GAME, 0),
+    /* (fastload) the start-up: skip the legal screen and the opening (runtime/intro.c) */
+    ENUM_("game", "intro", intro_skip, SET_LIVE, SET_APPLY_NONE, n_intro, 2, 1, "on=0|off=1|full=0|title=1", "PS2_INTRO"),
     ENUM_("window", "fullscreen", win_fullscreen, SET_LEGACY | SET_LIVE, SET_APPLY_WINDOW, n_fullscreen, 3, 1,
           "borderless=1|1=1|true=1|yes=1|0=0|false=0|no=0", NULL),
     BOOL_("window", "show_fps", show_fps, SET_LIVE, SET_APPLY_WINDOW, 0),
@@ -705,7 +709,7 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
     const ps2_settings_t* s = &own;
     char disc[sizeof s->disc + 2];
     char win[256] = "";
-    char t[31][24];
+    char t[32][24];
 #define T(n, sec, key) text_of(s, sec, key, t[n], sizeof t[0])
     if (s->win_w > 0)
         snprintf(win, sizeof win, "x = %d\ny = %d\nwidth = %d\nheight = %d\nmaximized = %s\n", s->win_x, s->win_y,
@@ -814,6 +818,9 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
         "; The game's own control options: invert the Binocucom's and the turrets' aiming (on / off).\n"
         "invert_binocucom = %s\n"
         "invert_turret = %s\n"
+        "; Start-up: skip (default: straight to the title screen - no legal screen, no opening scene) or show (both,\n"
+        "; as on the disc; START skips the opening). Environment: PS2_INTRO=show|skip\n"
+        "intro = %s\n"
         "\n"
         "[window]\n"
         "; Show the frame rate in the title bar and in the top left corner of the picture.\n"
@@ -833,7 +840,7 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
         T(8, "graphics", "motion_blur"), T(9, "graphics", "flicker_filter"), T(10, "graphics", "interlacing"),
         T(11, "graphics", "scaler"),
         T(12, "audio", "master"), T(13, "audio", "music"), T(14, "audio", "effects"), T(15, "audio", "background"), T(5, "audio", "speakers"),
-        ini_value(s->disc, disc, sizeof disc), T(21, "game", "invert_binocucom"), T(23, "game", "invert_turret"), T(22, "window", "show_fps"), win, SETTINGS_VERSION);
+        ini_value(s->disc, disc, sizeof disc), T(21, "game", "invert_binocucom"), T(23, "game", "invert_turret"), T(31, "game", "intro"), T(22, "window", "show_fps"), win, SETTINGS_VERSION);
 #undef T
 }
 
