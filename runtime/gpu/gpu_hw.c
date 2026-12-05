@@ -9,6 +9,7 @@
 #include "gpu_pace.h"
 #include "perf.h"                        /* perf_state.gs_busy (the GS thread's busy time) */
 #include "settings.h"
+#include "frame_pace.h"                  /* (animsmooth) FP_* stages */
 
 extern void frame_rate_note_display(double hz) __attribute__((weak));   /* (pc-fps) runtime/frame_rate.c */
 extern int frame_rate_high(void) __attribute__((weak));
@@ -16,6 +17,8 @@ static int fr_high(void) { return frame_rate_high && frame_rate_high(); }
 extern void frame_rate_set_lock(double hz) __attribute__((weak));      /* (pc-smooth) display-locked cadence */
 extern double frame_rate_lock_hz(void) __attribute__((weak));
 extern double frame_rate_base_hz(void) __attribute__((weak));
+extern void frame_pace_cost(int stage, double ms) __attribute__((weak));   /* (animsmooth) runtime/frame_pace.c */
+static void pace_cost(int stage, double ms) { if (frame_pace_cost) frame_pace_cost(stage, ms); }
 int gpu_present_display_fixed(void);
 
 #include <dxgi1_2.h>
@@ -416,6 +419,17 @@ static void stats_vblank(uint32_t vblank) {
     static gpu_front_frame ff[16];
     static gpu_frame_stats fs[64];
     int n;
+    {                                    /* (animsmooth) the GS thread's busy time per game frame for the pacer (frame_pace.h) */
+        static uint64_t b0, t0, tsc_cal;
+        static double q0, tsc_per_ms;
+        uint64_t b = perf_state.gs_busy, t = __rdtsc();
+        double q = now_qpc_ms();
+        if (!tsc_cal) { tsc_cal = t; q0 = q; }   /* (the TSC rate from QPC over the first second: no busy wait here) */
+        else if (!(tsc_per_ms > 0) && q - q0 >= 1000.0) tsc_per_ms = (double)(t - tsc_cal) / (q - q0);
+        if (tsc_per_ms > 0 && b0 && fr_high() && t0 && b > b0) pace_cost(FP_GS, (double)(b - b0) / tsc_per_ms);
+        b0 = b;
+        t0 = t;
+    }
     while ((n = gpu_front_take_frames(ff, 16)) > 0)
         for (int i = 0; i < n; i++) {
             const gpu_front_frame* f = &ff[i];
@@ -424,9 +438,10 @@ static void stats_vblank(uint32_t vblank) {
             if (C.stats > 1 && (f->downloads || f->loads || f->xcopies || punts))   /* PS2_GS_HW_STATS=2: per frame */
                 hlog("frame v%u: downloads %u (%u blocks), loads %u (%u blocks), cross copies %u, PUNT %u, targets created %u",
                      f->vblank, f->downloads, f->download_blocks, f->loads, f->load_blocks, f->xcopies, punts, f->targets_created);
-            if (!C.stats) continue;
             /* per game frame (>= 1000 primitives; Sly draws every second VBlank in most scenes): the time
              * spent in the frontend's hooks (its thread's CPU time would include its spin-waits) */
+            if (f->kicks >= 1000) pace_cost(FP_FRONT, f->front_ms);   /* (animsmooth: the pacer's frontend stage, always) */
+            if (!C.stats) continue;
             if (f->kicks >= 1000 && S.nfront < SW) S.front[S.nfront++] = f->front_ms;
             if (f->kicks >= 1000) S.game_frames++;
             S.draws += f->d3d_draws; S.ff += f->ff_draws; S.rov += f->rov_draws; S.rov_runs += f->rov_runs;

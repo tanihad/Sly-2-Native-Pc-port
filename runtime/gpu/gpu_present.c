@@ -115,6 +115,8 @@ extern void frame_rate_note_display(double hz) __attribute__((weak));   /* (pc-f
 extern double frame_rate_target_hz(void) __attribute__((weak));
 extern int frame_rate_high(void) __attribute__((weak));
 extern double frame_rate_lock_hz(void) __attribute__((weak));   /* (pc-smooth) display-locked cadence */
+extern void frame_pace_cost(int stage, double ms) __attribute__((weak));   /* (animsmooth) runtime/frame_pace.c */
+extern void frame_pace_backlog(double ms) __attribute__((weak));
 
 /* (pc-pacing) presentation mode, set from any thread (gpu_present_set_mode), read by the render thread per picture */
 static volatile LONG pace_mode = PACE_MODE_AUTO, pace_vsync = PACE_VSYNC_ON, pace_refresh_x1000;
@@ -526,6 +528,7 @@ static void ready_note(int i, double ready) {
     if (P.ts[i].ready_done) return;
     P.ts[i].ready_done = 1;
     if (P.ts[i].vb_ms <= 0) return;
+    if (frame_pace_backlog) frame_pace_backlog(P.ts[i].s_ms - P.ts[i].vb_ms);   /* (animsmooth) how far behind its VBlank it started */
     if (pace_log > 1)                            /* PS2_PACE_LOG=2: where the time goes */
         gpu_log("pace: ready v%u: queued +%.2f, started +%.2f, GPU done +%.2f ms after its VBlank", P.ts[i].st.vblank,
                 P.ts[i].q_ms - P.ts[i].vb_ms, P.ts[i].s_ms - P.ts[i].vb_ms, ready);
@@ -579,6 +582,7 @@ static int ts_complete(int block) {             /* oldest timestamp set; returns
     st.gpu_ms = ok ? (double)(t1 - t0) * 1000.0 / (double)dj.Frequency : -1.0;
     st.present_gpu_ms = ok && P.ts[i].pres && t2 >= t1b ? (double)(t2 - t1b) * 1000.0 / (double)dj.Frequency : -1.0;
     if (st.gpu_ms >= 0) gpu_frame_ms_last = st.gpu_ms + (st.present_gpu_ms > 0 ? st.present_gpu_ms : 0);   /* (ai: the net's budget) */
+    if (st.gpu_ms >= 0 && frame_pace_cost) frame_pace_cost(0 /* FP_GPU */, gpu_frame_ms_last);   /* (animsmooth) the pacer */
     if (ptrace_file()) fprintf(ptrace, "g %u %.3f %.3f\n", st.vblank, st.gpu_ms, st.present_gpu_ms);
     if (st.ab_phase > 0 && st.gpu_ms >= 0 && st.gpu_ms < 50.0) {   /* (r8-perf) PS2_GPU_AB: the pictures' GPU time per phase */
         static double ab_ms[2], ab_pms[2];

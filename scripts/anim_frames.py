@@ -73,18 +73,26 @@ def main():
         # motion error: game frames <-> presents in order (one picture per game frame above 60): pair each present with
         # the last frame built before its VBlank was raised
         qs = [float(r["qpc_ms"]) for r in rows]
+        # which game frame a picture shows is not known exactly (the pipeline's depth varies): pair each present with the last
+        # frame built before its VBlank, then try content offsets -4..+4 frames and keep the one that fits best (smallest p99)
+        idx = []
         j = 0
-        err = []
-        prev = None
         for (v, vb, call) in pres:
             while j + 1 < len(qs) and qs[j + 1] <= vb:
                 j += 1
-            if qs[j] > vb or j < 1:
-                continue
-            if prev is not None and prev[0] == j - 1:
-                err.append(abs((call - prev[1]) - dt[j - 1]))
-            prev = (j, call)
-        out.update({"motion_err_p50": pct(err, 50), "motion_err_p99": pct(err, 99), "paired": len(err)})
+            idx.append(j if qs[j] <= vb else -1)
+        best = None
+        for k in range(-4, 5):
+            err = []
+            for n in range(1, len(pres)):
+                i0, i1 = idx[n - 1], idx[n]
+                if i0 < 0 or i1 != i0 + 1 or i1 - 1 + k < 0 or i1 - 1 + k >= len(dt):
+                    continue
+                err.append(abs((pres[n][2] - pres[n - 1][2]) - dt[i1 - 1 + k]))
+            if len(err) > 20 and (best is None or pct(err, 99) < best[1]):
+                best = (k, pct(err, 99), pct(err, 50), len(err))
+        if best:
+            out.update({"motion_err_p50": best[2], "motion_err_p99": best[1], "paired": best[3], "lag": best[0]})
     if "--json" in a:
         print(json.dumps(out))
         return
@@ -95,8 +103,8 @@ def main():
     if "present_iv_med" in out:
         print("present interval ms: median %.2f p99 %.2f; latency VBlank -> Present %.1f ms (change frame to frame: p50 %.2f p99 %.2f)" % (
             out["present_iv_med"], out["present_iv_p99"], out["lat_med"], out["lat_change_p50"], out["lat_change_p99"]))
-        print("motion error |present interval - content dt| ms: p50 %.2f p99 %.2f (%d pictures)" % (
-            out["motion_err_p50"], out["motion_err_p99"], out["paired"]))
+        print("motion error |present interval - content dt| ms: p50 %.2f p99 %.2f (%d pictures, content offset %d)" % (
+            out.get("motion_err_p50", 0), out.get("motion_err_p99", 0), out.get("paired", 0), out.get("lag", 0)))
 
 
 if __name__ == "__main__":

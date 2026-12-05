@@ -16,6 +16,7 @@
 #include <windows.h>
 
 void gs_publish(void);                           /* gs_thread.c */
+extern void frame_pace_cost(int stage, double ms) __attribute__((weak));   /* (animsmooth) frame_pace.c */
 void gs_exec_write_reg(uint32_t r, uint64_t v);  /* gs_draw.c: SIGNAL / FINISH / LABEL on the EE's timeline */
 
 #define MAX_EVENTS 256
@@ -86,6 +87,17 @@ static void complete(void) {                     /* EE: the job is done; apply w
     nevents = 0;
     gfx_owned = 0;
     st_job_ticks += job_t1 - job_t0;
+    if (frame_pace_cost && !job_quiet && qpc_freq.QuadPart) {   /* (animsmooth) the worker's time per game frame (frame_pace.h) */
+        static uint32_t vb;
+        static double sum;
+        uint32_t v = ps2_vblank_count();
+        if (v != vb) {                           /* (a frame's chain can come in several jobs: VIF stops) */
+            if (sum > 0) frame_pace_cost(3 /* FP_WORKER */, sum);
+            sum = 0;
+            vb = v;
+        }
+        sum += (double)(job_t1 - job_t0) * 1000.0 / (double)qpc_freq.QuadPart;
+    }
     if (job_quiet) { st_qjobs++; st_qpairs += job_pairs; }
     st_pairs += job_pairs;
     st_progs += job_progs;
