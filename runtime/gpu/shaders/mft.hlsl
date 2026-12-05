@@ -46,6 +46,8 @@ cbuffer mft_cb : register(b6) {
     float4 m_val;                        // fills: colour (0..1) / depth (x)
     float4 m_src;                        // resampling: source position = (d3d pixel centre) * (x, y) + (z, w), source pixels
     float4 m_src2;                       // resampling: source size w, h, 1 / w, 1 / h
+    float4 m_jit;                        // (upscale, TAA) phase A's sub-pixel jitter, surface pixels: x, y (geometry);
+                                         // z, w the same for the outlines (lines / thin lines; 0 unless PS2_TAA_JLINES=1)
 };
 
 // (ROV draws drawn approximately on the surfaces: per sub-draw overrides of the draw's constants)
@@ -61,6 +63,10 @@ bool mft_date_fails(int2 P, uint test) {
 }
 
 float4 mft_ndc(float2 d3d, float z) { return float4(d3d.x * (1.0 / 8192.0), -d3d.y * (1.0 / 8192.0), z, 1.0); }   // (REF viewport)
+// (upscale, TAA) a phase-A primitive's vertex moved by the frame's jitter (0 without TAA: x + 0 is x, the same picture);
+// its fragments find their GS position at the jittered place again (mft_unjit), so coverage and attributes move together
+float4 mft_ndc_j(float2 d3d, float z, float2 j) { return mft_ndc(d3d + j, z); }
+float2 mft_unjit(float2 pos, float2 j) { return pos - j; }
 
 // ---- triangles -------------------------------------------------------------------------------------------------------
 struct VM {
@@ -74,7 +80,7 @@ VM vs_mft_tri(VIn i) {
     load_draw(i.did);
     VM o;
     // (the vertex Z: gpu_front.c emit_vertex, bit 31 = no early-depth bound)
-    o.pos = mft_ndc(float2((i.xy.x + 0.5) * m_s.x, (i.xy.y + 0.5) * m_s.y), gs_z_encode(i.zv & 0x7FFFFFFFu));
+    o.pos = mft_ndc_j(float2((i.xy.x + 0.5) * m_s.x, (i.xy.y + 0.5) * m_s.y), gs_z_encode(i.zv & 0x7FFFFFFFu), m_jit.xy);
     o.stq = i.stq;
     o.dc = uint4(rec_first, 0u, ff_blend | (atst_mode << 8) | (draw_flags << 16), asuint(dual_bias));
     o.sidx = i.fog_state >> 8;
@@ -91,7 +97,8 @@ void mft_statics(uint4 dc, uint sidx) {
 // the fragment at d3d pixel position pos: the triangle record's planes at its GS position (gs.hlsl gs_frag, triangle
 // part, at a fractional offset (fi, fj) from native pixel (px, py) instead of a sample of the integer grid)
 bool mft_tri_frag(float4 pos, float3 istq, uint prim, uint sidx, out Frag f, out St st) {
-    float gx = pos.x * m_s.z - 0.5, gy = pos.y * m_s.w - 0.5;
+    float2 uj = mft_unjit(pos.xy, m_jit.xy);   // (upscale, TAA: the GS position the jittered fragment stands for)
+    float gx = uj.x * m_s.z - 0.5, gy = uj.y * m_s.w - 0.5;
     int px = (int)floor(gx), py = (int)floor(gy);
     float fi = gx - (float)px, fj = gy - (float)py;
     f.P = int2(pos.xy);
@@ -289,7 +296,7 @@ VQ vs_mft_sprite(VIn vin, uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     float x0 = (float)((int)(r.x << 16) >> 16), y0 = (float)((int)r.x >> 16);
     float x1 = (float)((int)(r.y << 16) >> 16), y1 = (float)((int)r.y >> 16);
     VQ o;
-    o.pos = mft_ndc(float2(((vid & 1u) ? x1 : x0) * m_s.x, ((vid & 2u) ? y1 : y0) * m_s.y), gs_z_encode(recs.Load(base + 12u)));
+    o.pos = mft_ndc_j(float2(((vid & 1u) ? x1 : x0) * m_s.x, ((vid & 2u) ? y1 : y0) * m_s.y), gs_z_encode(recs.Load(base + 12u)), m_jit.xy);
     o.rec = base;
     o.did = did;
     return o;
@@ -303,8 +310,8 @@ VQ vs_mft_linepix(VIn vin, uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     uint r = recs.Load(base);
     float px = (float)((int)(r << 16) >> 16), py = (float)((int)r >> 16);
     VQ o;
-    o.pos = mft_ndc(float2((px + ((vid & 1u) ? 1.0 : 0.0)) * m_s.x, (py + ((vid & 2u) ? 1.0 : 0.0)) * m_s.y),
-                    gs_z_encode(recs.Load(base + 4u)));
+    o.pos = mft_ndc_j(float2((px + ((vid & 1u) ? 1.0 : 0.0)) * m_s.x, (py + ((vid & 2u) ? 1.0 : 0.0)) * m_s.y),
+                      gs_z_encode(recs.Load(base + 4u)), m_jit.zw);
     o.rec = base;
     o.did = did;
     return o;
@@ -322,8 +329,8 @@ VQ vs_mft_linepix_m(VIn vin, uint vid : SV_VertexID, uint inst : SV_InstanceID) 
     uint r = recs.Load(base);
     float px = (float)((int)(r << 16) >> 16), py = (float)((int)r >> 16);
     VQ o;
-    o.pos = mft_ndc(float2((px + ((vid & 1u) ? 1.0 : 0.0)) * m_s.x, (py + ((vid & 2u) ? 1.0 : 0.0)) * m_s.y),
-                    gs_z_encode(recs.Load(base + 4u)));
+    o.pos = mft_ndc_j(float2((px + ((vid & 1u) ? 1.0 : 0.0)) * m_s.x, (py + ((vid & 2u) ? 1.0 : 0.0)) * m_s.y),
+                      gs_z_encode(recs.Load(base + 4u)), m_jit.zw);
     o.rec = base;
     o.did = did;
     return o;
@@ -334,7 +341,11 @@ FOut ps_mft_q(VQ i) {
     load_draw(i.did);
     mft_cfg_override();
     kx = 1u; ky = 1u;
-    float2 gp = i.pos.xy * m_s.zw;
+#if PRIM == 1
+    float2 gp = mft_unjit(i.pos.xy, m_jit.xy) * m_s.zw;   // (upscale, TAA: at the jittered place)
+#else
+    float2 gp = mft_unjit(i.pos.xy, m_jit.zw) * m_s.zw;
+#endif
     float2 g = floor(gp);                           // the native pixel (its d3d rect holds the fragment's centre)
 #if PRIM == 1
     // (hudhd) the 2D layer's sprites: texture coordinates at the fragment's own GS position (d3d = (GS + 0.5) * s), an
@@ -369,7 +380,7 @@ VQ vs_mft_thin(VIn vin, uint vid : SV_VertexID, uint inst : SV_InstanceID) {
     float2 zz = asfloat(recs.Load2(base + 32u));
     float tc = clamp(t, (g.x - g.z) / g.w, (g.y - g.z) / g.w);
     VQ r;
-    r.pos = mft_ndc(float2((p.x + 0.5) * m_s.x, (p.y + 0.5) * m_s.y), clamp(floor(zz.x + zz.y * tc), 0.0, 1048576.0) * (1.0 / 1048576.0));
+    r.pos = mft_ndc_j(float2((p.x + 0.5) * m_s.x, (p.y + 0.5) * m_s.y), clamp(floor(zz.x + zz.y * tc), 0.0, 1048576.0) * (1.0 / 1048576.0), m_jit.zw);
     r.rec = base;
     r.did = did;
     return r;
@@ -401,7 +412,8 @@ FOutT ps_mft_thin(VQ i) {
     f.rb = rb;
     St st = load_state(f.state);
     f.P = int2(i.pos.xy);
-    float gx = i.pos.x * m_s.z - 0.5, gy = i.pos.y * m_s.w - 0.5;   // the fragment's GS position
+    float2 uj = mft_unjit(i.pos.xy, m_jit.zw);   // (upscale, TAA: at the jittered place; 0 unless the lines are jittered)
+    float gx = uj.x * m_s.z - 0.5, gy = uj.y * m_s.w - 0.5;   // the fragment's GS position
     f.px = (int)floor(gx + 0.5); f.py = (int)floor(gy + 0.5);
     f.U = 0; f.V = 0; f.uf = 0.0; f.vf = 0.0; f.lq = 1.0; f.z = 0u;
     bool tme = (st.flags & SF_TME) != 0u, fst = (st.flags & SF_FST) != 0u;
@@ -424,7 +436,7 @@ FOutT ps_mft_thin(VQ i) {
     } else if (m_cfg.x > 1u) {
         smask = 0u;
         [loop] for (uint s = 0u; s < m_cfg.x && s < 16u; s++) {
-            float2 sp = (floor(i.pos.xy) + 0.5 + GetRenderTargetSamplePosition((int)s)) * m_s.zw - 0.5;
+            float2 sp = mft_unjit(floor(i.pos.xy) + 0.5 + GetRenderTargetSamplePosition((int)s), m_jit.zw) * m_s.zw - 0.5;
             float ts;
             if (thin_dist(sp, g, o, xm, ts) < w * 0.5) smask |= 1u << s;
         }

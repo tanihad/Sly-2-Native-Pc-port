@@ -413,3 +413,10 @@ ps_resample_h2      present.hlsl        ps_resample       ps_5_0    HDR=2
 ps_resample_h3      present.hlsl        ps_resample       ps_5_0    HDR=3
 ps_hdr_encode       present.hlsl        ps_hdr_encode     ps_5_0    HDR=2
 ps_hdr_mask         hdr.hlsl            ps_hdr_mask       ps_5_0
+# (upscale) temporal anti-aliasing / upscaling of modern frames (gpu_taa.h): motion, outlines' motion, resolve, sharpening
+vs_taa              taa.hlsl            vs_taa            vs_5_0
+ps_taa_prep1        taa.hlsl            ps_taa_prep       ps_5_0    MS=1
+ps_taa_prep0        taa.hlsl            ps_taa_prep       ps_5_0    MS=0
+ps_taa_dilate       taa.hlsl            ps_taa_dilate     ps_5_0
+ps_taa_resolve      taa.hlsl            ps_taa_resolve    ps_5_0
+ps_taa_sharpen      taa.hlsl            ps_taa_sharpen    ps_5_0
