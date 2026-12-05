@@ -2,6 +2,13 @@
 
 ## Resume here (read first in a new session)
 
+**2026-12-04: merged hdr (44b42b9), hudhd (36b838f), charshadow (82b9965), water (2bfbd34); test build 0.1.1359 in
+dist\Sly2 for the owner to test. The owner said stop: all jobs paused.** Each branch passed its own full gates; the
+combined tree has only run_tests (16/16). Paused and resumable from their checkpoints: integ (combined gates on 2bfbd34,
+worktree sly2-worktrees\integ, has hdr_check fix badb64d to cherry-pick - reviewed OK), chars (notes/wip/chars.md, gates
+mostly done), prepall (notes/wip/prepall.md). Owner decision pending: water on harbours/lakes/canals (several days, needs an
+exact-path water mask).
+
 **2026-12-03: owner's decisions on 0.1.1307 and the queue.** Faithful stays as is (no PS2_LIGHT_SOFT_STABLE). Static-world
 shadows (walls/roofs/trees) become part of Reimagined by default, not a menu option; characters darken in world shadows
 but only mildly (visibility: much of the game is dark). Job: next/charshadow (worktree sly2-worktrees\charshadow, from
@@ -9,6 +16,10 @@ but only mildly (visibility: much of the game is dark). Job: next/charshadow (wo
 each: (1) sharp HUD and menus (high-res instead of stretched low-res), (2) water reflections, (3) HDR output, (4) smoother /
 more detailed characters (needs a new AI model: ASK the owner before downloading, name it + size + source), (5) "Prepare
 all levels" menu entry (around scripts/ai_prepare_all.ps1). Release 1.2 still waits for the owner's OK on a test build.
+2026-12-04: owner asked to run them in parallel and supervise. Running at once, each in sly2-worktrees\<name>, branch
+next/<name> from 51d47d9 (checkpoints notes/wip/<name>.md): charshadow, hudhd, water, hdr, chars (part B = model research
+only, no download), prepall. Timed runs share C:\Users\tanih\Projects\sly2-worktrees\gpu-measure.lock (stale after 90 min).
+Merge one at a time into main, gates on the combined tree after each, test build after each.
 
 **2026-11-12: next/shadows2 merged (feecf9c); test build 0.1.1307 in dist\Sly2 = the 1.2 candidate (owner to playtest;
 NOT released).** Branch gates (code identical after merge): reim_shadow_gate PASS on 3-run medians (ground flicker 0.68x

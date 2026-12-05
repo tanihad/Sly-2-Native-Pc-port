@@ -744,6 +744,24 @@ static uint32_t draw_slots(const gpu_fop_draw* d, int real) {
 }
 _Static_assert(sizeof(draw_consts) == DRAW_CB_BYTES, "per-draw constants are one 256-byte window");
 
+/* (hudhd) the 2D layer at the output resolution (shaders/gs.hlsl "the 2D layer at the output resolution": DF_HUDHD in every
+ * draw's flags; the shaders apply it to primitives with the HUD hint only). gfx.c: on unless look = retro (the original
+ * look); PS2_HUDHD=0|1 wins (A/B) */
+static volatile LONG hudhd_cfg = 1;
+void gpu_hudhd_config(int on) { InterlockedExchange(&hudhd_cfg, on ? 1 : 0); }
+static int hudhd_log_on(void) {   /* (hudhd) PS2_HUDHD_LOG=1: diagnostics (present path, twins sent to the grid) */
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("PS2_HUDHD_LOG"); on = e && *e && *e != '0'; }
+    return on;
+}
+static int r8p_on(int f);
+#define R8P_HUDHD_BIT 32768              /* (in-run A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=32768 - off in A phases, on in B) */
+static int hudhd_on(void) {
+    static int env = -2;
+    if (env == -2) { const char* e = getenv("PS2_HUDHD"); env = e && *e ? *e != '0' : -1; }
+    return (env >= 0 ? env : hudhd_cfg > 0) && r8p_on(R8P_HUDHD_BIT);
+}
+
 static uint8_t* cb_cpu;
 static size_t cb_cpu_cap;
 static uint32_t bc_maxid;                /* (M9) build_constants: iota elements the frame's draws read */
@@ -794,7 +812,12 @@ static uint32_t build_constants(const gpu_front_frame_data* fd, int ref) {
         if (!cb_cpu) { cb_cpu_cap = 0; return 0; }
     }
     memset(cb_cpu, 0, DRAW_CB_BYTES);
-    uint32_t i = 1;
+    uint32_t i = 1, hd = hudhd_on() ? 8u : 0u;
+    {
+        static int dbg = -1;             /* (hudhd) PS2_HUDHD_DBG=1: what the HD rules read shows magenta (green: nearest) */
+        if (dbg < 0) { const char* e = getenv("PS2_HUDHD_DBG"); dbg = e && *e == '1'; }
+        if (hd && dbg) hd |= 16u;
+    }
     for (size_t pos = 0; pos + sizeof(gpu_fop) <= fd->cmd_bytes;) {
         const gpu_fop* h = (const gpu_fop*)(fd->cmd + pos);
         if (!h->size) break;
@@ -809,7 +832,7 @@ static uint32_t build_constants(const gpu_front_frame_data* fd, int ref) {
             k->kx = (uint32_t)kx;
             k->ky = (uint32_t)ky;
             if (ref || d->tier == GPU_TIER_ALIAS16) {   /* gs.hlsl: d3d pixel -> NDC through the power-of-two viewport */
-                k->flags = (d->ct ? 1u : 0u) | (d->zt ? 2u : 0u) | (gpu_earlyz() ? 0u : 4u);
+                k->flags = (d->ct ? 1u : 0u) | (d->zt ? 2u : 0u) | (gpu_earlyz() ? 0u : 4u) | ((d->feat & GPU_DF_HUD) ? hd : 0u);
                 k->ndc_scale[0] = k->ndc_scale[1] = 2.0f / (float)REF_VP;
                 k->ndc_bias[0] = k->ndc_bias[1] = 0.0f;   /* (viewport centred on the origin) */
                 int vt = d->tex <= MAX_TARGETS ? d->tex : 0;
@@ -1212,13 +1235,15 @@ static void zcb_set(const zs_consts* k) {
  * 60 frames. Attribution is approximate (the GPU overlaps neighbouring work). */
 enum { PR_OTHER, PR_TARGET, PR_MEM, PR_CLEAR, PR_SHADOW, PR_FF_FAST, PR_FF_TRI, PR_FF_SPRITE, PR_FF_LINE,
        PR_REF_TRI, PR_REF_OTHER, PR_A16, PR_ZRESOLVE, PR_ZSYNC, PR_PRESENT, PR_A16_DRAW, PR_FF_FAST_Z, PR_R2, PR_PART,
-       PR_MFT_RES, PR_MFT_SH, PR_MFT_MV, PR_MFT_FUSE, PR_LIGHT, PR_REIM_SM, PR_REIM_SH, PR_REIM_BL, PR_REIM_CO, PR_REIM_LL, PR_N };
+       PR_MFT_RES, PR_MFT_SH, PR_MFT_MV, PR_MFT_FUSE, PR_LIGHT, PR_REIM_SM, PR_REIM_SH, PR_REIM_BL, PR_REIM_CO, PR_REIM_LL, PR_HDR,
+       PR_REIM_WA, PR_N };
 static const char* const pr_names[PR_N] = { "other", "target", "mem", "clear", "shadow", "ff-tri-fast", "ff-tri",
                                             "ff-sprite", "ff-line", "ref-tri", "ref-other", "alias16", "zresolve",
                                             "zsync", "present", "alias16-draw", "ff-tri-fast-z", "r2", "part",
                                             "mft-resolve", "mft-svol", "mft-mv", "mft-shfuse", "light", "reim-smap",
                                             "reim-shadow" /* (2: depth, AO, key-light term) */, "reim-bloom" /* (bloom,
-                                            stats, shafts) */, "reim-comp", "reim-lights" /* (local lights) */ };
+                                            stats, shafts) */, "reim-comp", "reim-lights" /* (local lights) */, "hdr-mask" /* (hdr: HUD snapshot + mask) */,
+                                            "reim-water" /* (water: mask + reflections) */ };
 #define PR_MAXQ 8192
 static struct {
     int on, n, cur;
@@ -1272,7 +1297,9 @@ enum { R8P_R2BATCH = 1, R8P_LINEPIX = 2, R8P_SHADOW = 4, R8P_RESOLVE = 8, R8P_R2
        R8P_REIMFIX = 2048 /* (reimagine) its stability fixes: PS2_GPU_AB_R8=2048 compares 0.1.1207 / fixed shadows in one run */,
        R8P_REIMX = 4096 /* (reimagine2) experiments: PS2_REIM_X=<mask> PS2_GPU_AB_R8=4096: those off in A, on in B */,
        R8P_TEXBC = 8192 /* (tex-opt) PS2_TEX_BC7=2: the AI images' BC7 copies sampled in B phases (PS2_GPU_AB_R8=8192) */,
-       R8P_TESS = 16384 /* (chars) smoother characters (Reimagined): PS2_GPU_AB_R8=16384 compares them off / on in one run */ };
+       R8P_HDR = 16384 /* (hdr) headless HDR measurements (PS2_HDR_HEADLESS): SDR in A phases, HDR in B (PS2_GPU_AB_R8=16384) */,
+       R8P_HUDHD = R8P_HUDHD_BIT /* (hudhd) the sharp 2D layer: PS2_GPU_AB_R8=32768 */,
+       R8P_TESS = 65536 /* (chars) smoother characters (Reimagined): PS2_GPU_AB_R8=65536 compares them off / on in one run */ };
 static int r8p_mask = -1;                /* PS2_R8P=<mask>: the features on (default all) */
 static int r8p_off_mask;                 /* (PS2_R8P_VERIFY: the original way's second run) */
 static int r8p_mask_has(int f) {         /* (the feature is enabled at all: PS2_R8P) */
@@ -1284,6 +1311,7 @@ static int r8p_on(int f) {
     if (!(r8p_mask & f) || (r8p_off_mask & f)) return 0;
     return !(PR.ab > 0 && !PR.ab_b && (PR.ab_r8 & f));
 }
+int gpu_hdr_ab_on(void) { return r8p_on(R8P_HDR); }   /* (hdr) gpu_hdr.h: the in-run A/B's phase for HDR */
 /* (r2-m5b) the current phase for EE-side features (r2_capture.c: the VU clipper's entries with PS2_GPU_AB_EE=1, when only
  * they follow the phases); -1: no A/B */
 extern volatile int gpu_ab_phase;      /* (defined in gpu_front.c: tools link the frontend alone) */
@@ -3568,6 +3596,10 @@ static void readmem_fn(void* arg) {
     if (!exec_init()) return;
     ID3D11DeviceContext* c = gpu_rt.ctx;
     unbind_all();
+    {
+        static int nlog;
+        if (hudhd_log_on() && nlog++ < 20) gpu_log("hudhd: memory read-back of %d entries (the twins back to the grid)", a->n);
+    }
     mft_materialize_all();               /* (r2-m8: the modern frames' content back into the grid targets first) */
     for (int i = 1; i <= MAX_TARGETS; i++) ensure_zp_all(tgt((uint32_t)i));   /* (mixed frames: DSV-newer depth) */
     ID3D11DeviceContext_CopyResource(c, (ID3D11Resource*)X.scratch, (ID3D11Resource*)X.vram);

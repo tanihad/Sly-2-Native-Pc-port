@@ -17,7 +17,8 @@
 #       PS2_R2_STATS counts "pops" (1..8 grid frames between MFT frames: a one-frame resolution / AA switch); must be 0.
 #   .\scripts\r2_sweep.ps1 [-Scenes ep1,ep3] [-Checks ab,hc,tf,tft,tfq,tfb,tfp,tfo,mf,shots] [-Parallel 3] [-Keep]
 # Output: build\r2ab\<scene>\, build\r2hc\sw_<scene>\worst.png (deleted unless -Keep / on failure).
-param([string[]]$Scenes = @(), [string[]]$Checks = @('ab', 'hc', 'tf', 'tft', 'tfq', 'mf'), [int]$Parallel = 3, [switch]$Keep)
+param([string[]]$Scenes = @(), [string[]]$Checks = @('ab', 'hc', 'tf', 'tft', 'tfq', 'mf'), [int]$Parallel = 3, [switch]$Keep,
+      [string]$Look = '')   # (hudhd) -Look faithful|reimagined: the tf* and mf runs' graphics.look
 $Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $Checks = @($Checks | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $root = Split-Path $PSScriptRoot -Parent
@@ -31,6 +32,13 @@ $tfv = @{
     tfp = @('-Scale', 'auto', '-Ini', 'graphics.preset=performance', '-Env', $mft)
     tfo = @('-Scale', 'auto', '-Ini', 'graphics.outlines=thin;graphics.render_scale=auto;graphics.preset=custom;graphics.filters=modern;display.frame_rate=120',
             '-Env', "$mft;PS2_FRAME_RATE=120;PS2_DUMP_WAIT=1")
+}
+if ($Look) {                                  # (hudhd) the look of the tf* runs (sly2.ini) and of mf (mft_pops -Look)
+    foreach ($k in @($tfv.Keys)) {
+        $a = @($tfv[$k]); $i = [Array]::IndexOf($a, '-Ini')
+        if ($i -ge 0) { $a[$i + 1] = $a[$i + 1] + ";graphics.look=$Look" } else { $a += @('-Ini', "graphics.look=$Look") }
+        $tfv[$k] = $a
+    }
 }
 $list = @(
     @{ n = 'ep1'; a = @('-Episode', '1', '-Job', 'm1_brawl', '-Play', '-At', '4800') },
@@ -64,6 +72,7 @@ while ($queue.Count -or $running.Count) {
             $args1 = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'r2_ab.ps1'), '-Name', "sw_$($s.n)", '-Levels', 'all') + $s.a
         } elseif ($t.c -eq 'mf') {
             $args1 = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'mft_pops.ps1'), '-Name', "sw_$($s.n)") + $s.a
+            if ($Look) { $args1 += @('-Look', $Look) }
         } elseif ($tfv.ContainsKey($t.c)) {
             $args1 = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'flicker_run.ps1'), '-Name', "sw_$($s.n)_$($t.c)", '-Frames', '180') + $s.a + $tfv[$t.c]
         } else {

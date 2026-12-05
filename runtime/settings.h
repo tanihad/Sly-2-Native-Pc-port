@@ -94,6 +94,11 @@ typedef struct {
      * look = reimagined, until the owner approves it). */
     int look;
     int retro_own[64];
+    /* (hdr) [display] hdr = on (1, default: HDR output while Windows' "Use HDR" is on for the game's display; nothing
+     * changes otherwise) | off (0); hdr_paper_white = auto (0, default: Windows' SDR content brightness) | 80..500 nits (the
+     * brightness of white: the picture's normal range, HUD, menus, movies); hdr_peak = auto (0, default: the display's
+     * reported peak) | 300..10000 nits (the brightest highlights). runtime/gpu/gpu_hdr.h, notes/hdr.md */
+    int hdr, hdr_paper, hdr_peak;
 } ps2_settings_t;
 #define SETTINGS_MAX_OPTS 64
 enum { SETTINGS_LOOK_FAITHFUL, SETTINGS_LOOK_RETRO, SETTINGS_LOOK_REIMAGINED, SETTINGS_LOOK_N };   /* (0: a zeroed struct is Faithful) */

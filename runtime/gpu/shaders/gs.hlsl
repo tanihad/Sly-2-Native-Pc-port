@@ -56,7 +56,10 @@ static uint g_vstate;
 // draw (binding a constant-buffer window per draw cost the GPU ~0.2 us per draw at 3x).
 ByteAddressBuffer drawc : register(t9);
 static uint rec_first;                   // byte offset of the draw's first record
-static uint draw_flags;                  // 1: colour target bound (u0), 2: depth target bound (u1)
+static uint draw_flags;                  // 1: colour target bound (u0), 2: depth target bound (u1), 4 no early Z bound,
+                                         // 8 (hudhd) DF_HUDHD: the 2D layer's HD rules (gs_frag, tex_hd) are on
+#define DF_HUDHD 8u
+#define DF_HUDHD_DBG 16u                 // (hudhd, PS2_HUDHD_DBG=1) texels the HD rules read are magenta (coverage)
 static uint kx, ky;                      // samples per native pixel of the bound targets
 static float2 ndc_scale, ndc_bias;       // NDC = d3d pixel * scale + bias (power-of-two viewport: exact)
 static uint vkx, vky;                    // texture view target samples
@@ -654,6 +657,64 @@ uint tex_sample(St st, int U, int V, float lq) {
     return nl == 2u ? lerp_rgba(r0, r1, lf) : r0;
 #endif
 }
+
+// ---- (hudhd) the 2D layer at the output resolution (notes/d3d11-renderer.md "Sharp HUD and menus") ----------------------
+// A primitive of the game's 2D (HUD, menus, title: the StateRec's HUD hint) drawn at a sample other than its native
+// pixel's sample 0 (the integer grid at scale > 1) or at an output pixel of a modern frame's phase B, with DF_HUDHD:
+//   - sprites take U / V at the sample's own position (not the native pixel's: single-rate sprites were blocks of
+//     k x k samples), the coverage stays the native rectangle (storage-aligned, as before);
+//   - a bilinear (TEX1) read of a vram texture goes through tex_hd: a Catmull-Rom 4 x 4 at the unrounded position,
+//     clamped per channel to the central 2 x 2 texels' range - sharper than the 4-bit bilinear when the art is enlarged,
+//     no ringing, and the same colours where the art is flat. Nearest reads stay nearest (at the sample's position).
+// Sample 0 of the grid keeps the exact native value (the gates compose pictures from it).
+static float2 g_hsub = float2(0.0, 0.0); // (MFT phase B sprites) the fragment's GS offset from its native pixel
+static bool g_hsub_on = false;
+
+bool hud_prim(uint state) { return (states.Load(state * STATE_BYTES + 112u) & 1u) != 0u; }   // gpu_staterec.hud
+
+// the read is bilinear at the magnification level (TEX1; the general LOD mode only when not minifying)
+bool hd_bilinear(St st, float lq) {
+    uint texm = st.tlev & 3u;
+    if (texm == 2u) return true;
+    if (texm != 3u) return false;
+#if SPEC_NOLOD
+    return false;
+#else
+    return lod16_of(st, lq) <= 0 && ((st.tlev >> 8) & 1u) != 0u;
+#endif
+}
+
+float4 cr_w(float t) {                   // Catmull-Rom weights of the taps at -1, 0, 1, 2
+    float t2 = t * t, t3 = t2 * t;
+    return float4(-0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1.0, -1.5 * t3 + 2.0 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2);
+}
+
+uint tex_hd(St st, float U, float V) {   // U, V: 1/16 texels of level 0, unrounded
+    uint l = (st.tlev & 3u) == 3u ? 0u : (st.tlev >> 2) & 7u;
+    Lvl L = level_of(st, l);
+    float sc = 1.0 / (16.0 * (float)(1u << l));
+    float u = U * sc - 0.5, v = V * sc - 0.5;   // (texel n's centre at n + 0.5, as the GS's bilinear: U - 8)
+    float fx = floor(u), fy = floor(v);
+    float4 wx = cr_w(u - fx), wy = cr_w(v - fy);
+    int x0 = (int)fx - 1, y0 = (int)fy - 1;
+    float4 acc = float4(0.0, 0.0, 0.0, 0.0), lo = float4(255.0, 255.0, 255.0, 255.0), hi = float4(0.0, 0.0, 0.0, 0.0);
+    [loop] for (uint k = 0u; k < 16u; k++) {   // (one texel() in a loop: see tex_level)
+        uint i = k & 3u, j = k >> 2;
+        uint xw = (uint)wrapc(x0 + (int)i, L.ulo, L.uhi, L.umsk, L.ufix) & 2047u;
+        uint yw = (uint)wrapc(y0 + (int)j, L.vlo, L.vhi, L.vmsk, L.vfix) & 2047u;
+        uint t;
+#if TEXDEC
+        if (st.dec != 0u && l == 0u) t = texdec.Load((st.dec - 1u + (yw << firstbitlow(L.w)) + xw) * 4u);
+        else
+#endif
+        t = texel(st, L, xw, yw);
+        float4 c = float4((float)(t & 255u), (float)((t >> 8) & 255u), (float)((t >> 16) & 255u), (float)(t >> 24));
+        acc += c * (wx[i] * wy[j]);
+        if ((i == 1u || i == 2u) && (j == 1u || j == 2u)) { lo = min(lo, c); hi = max(hi, c); }
+    }
+    uint4 r = (uint4)round(clamp(acc, lo, hi));
+    return r.x | (r.y << 8) | (r.z << 16) | (r.w << 24);
+}
 #ifdef TEXDEC_CS
 // (r2-m7b) cs_texdec: level 0 of a vram texture into the decoded texture cache, one thread per texel, through texel()
 // (the FF permutations' CLUT ring slot, or with R2_CLUT the CLUT in GS memory at CBP as R2's materials read it)
@@ -930,8 +991,9 @@ bool gs_frag(float4 pos, uint irec, float3 istq, uint prim, out Frag f, out St s
         precise double v = vs * 4096.0L;
         int vi = v > 2147483000.0L ? 2147483000 : v < -2147483000.0L ? -2147483000 : (int)v;
         f.V = vi >> 12;
-        // (M7) at the sample's position (scaled view reads; single-rate otherwise)
+        // (M7) at the sample's position (scaled view reads; single-rate otherwise; hudhd: the 2D layer's sprites)
         float si = (float)soff.x / (float)kx, sjf = (float)soff.y / (float)ky;
+        if (g_hsub_on) { si = g_hsub.x; sjf = g_hsub.y; }   // (hudhd, MFT phase B: the fragment's own GS position)
         f.uf = ((float)asint((uint)ua + (uint)du * (uint)(px - x0)) + (float)du * si) / 4096.0;
         f.vf = (float)(vc0 + vcy * ((double)py + (double)sjf));
         uvf = true;
@@ -1019,6 +1081,12 @@ bool gs_frag(float4 pos, uint irec, float3 istq, uint prim, out Frag f, out St s
         uint tk = st.texsrc & 0xFFu, vpsm = (st.tex0clamp.x >> 20) & 0x3Fu;
         bool s0 = soff.x == 0 && soff.y == 0;
         uint t;
+        // (hudhd) the 2D layer's vram textures at the sample's own position (sample 0 of the grid stays native)
+        bool hd = (draw_flags & DF_HUDHD) != 0u && (g_hsub_on || !s0) && !one_to_one && tk < TK_VIEW_C32 && hud_prim(f.state);
+        if (hd && uvf) { f.U = (int)floor(f.uf); f.V = (int)floor(f.vf); }   // (sprites: nearest reads per sample too)
+        if (hd && (draw_flags & DF_HUDHD_DBG) != 0u) t = hd_bilinear(st, f.lq) ? 0xFFFF00FFu : 0xFF00FF00u;   // (coverage)
+        else if (hd && hd_bilinear(st, f.lq)) t = tex_hd(st, uvf ? f.uf : (float)f.U, uvf ? f.vf : (float)f.V);
+        else
 #if !SPEC_NOVIEW && !SPEC_NOHIRES
         if ((tk == 3u || tk == 4u) && !one_to_one && !g_vself && !s0 && (vkx > 1u || vky > 1u) && (st.tlev & 3u) != 3u &&
             vpsm != PSMCT16 && vpsm != PSMCT16S) {
