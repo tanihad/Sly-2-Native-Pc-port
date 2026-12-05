@@ -60,7 +60,10 @@ void r2_trace_alloc(ps2_ctx* ctx) {
     for (int i = 0; i < 8; i++) r->s[i] = ctx->r[16 + i].uw[0];
 }
 
+void anim_probe_built(ps2_ctx* ctx);            /* (animsmooth) anim_probe.c, PS2_ANIM_PROBE only */
+
 void r2_trace_frame(ps2_ctx* ctx) {
+    anim_probe_built(ctx);
     if (!active()) { nrecs = 0; return; }
     char path[300];
     snprintf(path, sizeof path, "%s\\frame_%u.txt", dir, frame_no);
