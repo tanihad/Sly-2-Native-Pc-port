@@ -6,11 +6,13 @@
 Reimagined).** The game starts a hidden, below-normal-priority copy of itself (the census) that loads every level from the
 title (no save needed), looks around, writes each level's texture list and the source texels of every texture not yet
 in the cache; the player's game builds them with its own net within the usual per-frame budget, after its own textures.
-Resumable (state with the cache), Stop / Start in the menu, time + disk estimate (~40 min, ~170 MB), "All levels
-prepared" notice. Cache key / format unchanged. Details, numbers: notes/ai-textures.md "Prepare all levels". Gates:
-run_tests 16/16, unit suites (menu 463 incl. the new row) pass but shot (fails on the loaded PC with main's exe too),
-m9_exact S1+S3 -Game 57/57 identical, gpu_diff_all 28/28, gfx_stress -Cold PASS. Frame times only measured on a PC
-shared with other agents' game runs (not clean); tex_pop_gate not run (GPU lock not obtained in time). Not merged.
+Resumable (state with the cache), Stop / Start in the menu, time + disk estimate (~40-80 min, ~170 MB), "All levels
+prepared" notice. Cache key / format unchanged. Details, numbers: notes/ai-textures.md "Prepare all levels". Gates on the
+tree merged with main 8cd7f3b (2026-12-05): run_tests 16/16, unit suites (menu 473) pass but shot (fails the same way with
+main's exe on the loaded PC), m9_exact S1+S3 -Game 57/57 identical, gpu_diff_all 28/28, gfx_stress -Cold PASS,
+tex_pop_gate 0 visible swaps. Frame times (other agents' games on the GPU too): preparing on ~+1.7 ms avg / ~+4 ms p99
+GPU + present at 165 fps; the census takes ~2 min per level while playing (~1 min in menus). Owner to judge in play.
+Branch complete, not merged.
 
 **2026-12-04: merged hdr (44b42b9), hudhd (36b838f), charshadow (82b9965), water (2bfbd34); test build 0.1.1359 in
 dist\Sly2 for the owner to test. The owner said stop: all jobs paused.** Each branch passed its own full gates; the
