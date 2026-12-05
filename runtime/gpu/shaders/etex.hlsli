@@ -23,6 +23,7 @@ SamplerState et_sc : register(s5);               // CLAMP
 cbuffer et_ps_cb : register(b8) {
     float4 e_ps;                                 // gradient scale (2^lod bias), split x (pictures: Enhanced right of it), debug,
                                                  // (tex-opt) 1: sample the A/B BC7 copies (PS2_TEX_BC7=2, B phases)
+    float4 e_ps2;                                // (mips) x: the surface maps' gradient scale (etn.hlsli)
 };
 
 float4 et_class(uint k, bool cl, float3 c, float2 dx, float2 dy) {
