@@ -56,7 +56,11 @@ in the background, resumable, cancellable, with progress + estimates; cache key/
    2026-12-05: main (8cd7f3b: hdr, hudhd, charshadow, water) merged (301fbb8; menu.h row enum + progress.md conflicts
    only); menu unit 473/0. build\exp\measure.ps1 -Tag pg4 (prepare_gate both 450 s + tex_pop_gate, one lock) queued
    (integ holds the lock) -> build\exp\measure_pg4.txt.
-3. After pg4: on the merged tree run_tests, unit suites, m9_exact, gpu_diff_all, gfx_stress -Cold; notes; report.
+   pg4 never got the lock (2.5 h: integ / mips / fastload / chars kept re-taking it): stopped.
+3. Merged tree (301fbb8): run_tests 16/16; units all pass but shot (environmental, see above); m9_exact S1+S3 -Game
+   57/57 identical; gpu_diff_all 28/28; gfx_stress -Cold: first run FAIL "0 changes, 2 runs stopped early" while the PC
+   was busy, a single run after it PASS (238 changes, 0 crashes); full rerun in progress.
+4. Last: one more try for the lock (measure.ps1 -Tag pg5: prepare off/on + tex_pop_gate); cleanup; report.
 4. Final notes / progress entry, checkpoint complete, report.
 
 ## Findings / traps
