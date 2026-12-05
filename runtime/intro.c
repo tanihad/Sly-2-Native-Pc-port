@@ -16,7 +16,8 @@
  *     START (state identical to a skipped opening). With Reimagined textures it waits until the title's (and the last
  *     played level's) preloads are built (gpu_tex_ai.h "Ready before first sight"), at most 5 s: the opening keeps playing
  *     meanwhile, so the title screen never shows textures still changing (gpu_ai_level_ready: the title's own list; the last
- *     played level's preloads go on while the title is up). Once the title screen runs (0x1DD964) or after
+ *     played level's preloads go on while the title is up). It also waits for the memory card worker (0x2F633C +4 = -1):
+ *     the title reads the save slots meanwhile and ignores START until they are read (the legal screen used to cover it). Once the title screen runs (0x1DD964) or after
  *     the answer, nothing is answered until the title world loads again. */
 #include "ps2_internal.h"
 #include "settings.h"
@@ -29,6 +30,8 @@
 #define WID_CURRENT   0x003D4A68u
 #define BTN_START     0x0800u          /* the game's pad mask for START (0x1DD964) */
 #define AI_WAIT_MS    5000u
+#define CARD_WORKER   0x002F633Cu      /* the memory card worker: +4 = -1 when idle (menu_game.c) */
+#define CARD_WAIT_MS  8000u
 
 int gpu_ai_level_ready(uint32_t* frame) __attribute__((weak));   /* (gpu_tex_ai.h; tools without the GPU renderer: none) */
 int gpu_art_uses(uint32_t* frame) __attribute__((weak));
@@ -75,6 +78,7 @@ void intro_button(ps2_ctx* ctx) {
     uint32_t mask = rd32(ctx->r[19].uw[0] + 0x10);
     if (!(mask & BTN_START) || rd32(WID_CURRENT) != 0) return;
     ULONGLONG waited = GetTickCount64() - armed_at;
+    if (rd32(CARD_WORKER + 4) != 0xFFFFFFFFu && waited < CARD_WAIT_MS) return;   /* (the save slots still being read) */
     if (settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED && ps2_settings.renderer_gpu && gpu_ai_level_ready && waited < AI_WAIT_MS) {
         uint32_t fr = 0;                 /* (Reimagined: the title's images first - evaluated by a frame after the load) */
         int ready = gpu_ai_level_ready(&fr);

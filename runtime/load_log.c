@@ -131,7 +131,7 @@ int gpu_art_uses(uint32_t* frame) __attribute__((weak));   /* (gpu_tex_ai.h, Rei
 
 static DWORD WINAPI poll_thread(void* arg) {
     (void)arg;
-    uint32_t wid = 0xFFFFFFFFu, wipe = 0xFFFFFFFFu, pend = 0xFFFFFFFFu, fr0 = 0;
+    uint32_t wid = 0xFFFFFFFFu, wipe = 0xFFFFFFFFu, pend = 0xFFFFFFFFu, card = 0, fr0 = 0;
     int art = -1;
     for (;;) {
         Sleep(2);
@@ -145,10 +145,10 @@ static DWORD WINAPI poll_thread(void* arg) {
             }
             fr0 = fr;
         }
-        uint32_t w = rd32(WID_CURRENT), p = rd32(WIPE), q = rd32(GAME_PENDING);
-        if (w != wid || p != wipe || q != pend) {
-            fprintf(stderr, "[load] t %.3f v%u state: wid %d wipe %d pending %u\n", now_s(), ps2_vblank_count(), (int)w, (int)p, q);
-            wid = w; wipe = p; pend = q;
+        uint32_t w = rd32(WID_CURRENT), p = rd32(WIPE), q = rd32(GAME_PENDING), c = rd32(0x002F6340u) != 0xFFFFFFFFu;   /* (card worker busy) */
+        if (w != wid || p != wipe || q != pend || c != card) {
+            fprintf(stderr, "[load] t %.3f v%u state: wid %d wipe %d pending %u card %s\n", now_s(), ps2_vblank_count(), (int)w, (int)p, q, c ? "busy" : "idle");
+            wid = w; wipe = p; pend = q; card = c;
         }
     }
     return 0;

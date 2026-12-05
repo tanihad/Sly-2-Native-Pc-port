@@ -9,7 +9,7 @@
 # Reimagined, lighting and textures enhanced, 165 fps; warm texture cache (a copy of -Seed). Timing run: take
 # C:\Users\tanih\Projects\sly2-worktrees\gpu-measure.lock first. Leaves only the summary (and -KeepLog's log).
 param([string]$Exe = '', [string]$Tag = 'lt', [string]$Intro = 'skip', [switch]$NoTravel, [string]$Seed = '',
-      [int]$Seconds = 240, [switch]$KeepLog, [string]$Extra = '', [switch]$JobOnly)
+      [int]$Seconds = 240, [switch]$KeepLog, [string]$Extra = '', [switch]$JobOnly, [switch]$Retry)
 $wt = Split-Path $PSScriptRoot -Parent
 $main = 'C:\Users\tanih\Projects\sly2-decomp'
 $py = Join-Path $main '.venv\Scripts\python.exe'
@@ -20,7 +20,8 @@ Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $d | Out-Null
 $card = Join-Path $d 'card'
 Push-Location $wt
-& $py scripts\warp.py make --episode 2 --job m2_boardroom_brawl --card $card | Out-Null
+if ($Retry) { $made = & $py scripts\warp.py make --episode 1 --job m1_neela --direct --card $card }   # (-Retry: Neyla's chase, failed by standing still -> X)
+else { & $py scripts\warp.py make --episode 2 --job m2_boardroom_brawl --card $card | Out-Null }
 Pop-Location
 $ini = "[display]`r`nmode = fullscreen`r`naspect = 16:9`r`nframe_rate = 165`r`n[graphics]`r`npreset = custom`r`nlook = reimagined`r`n" +
        "render_scale = 100%`r`nmsaa = 2x`r`noutlines = thin`r`nfilters = modern`r`nmotion_blur = off`r`nlighting = enhanced`r`n" +
@@ -35,7 +36,10 @@ $iso = Get-ChildItem (Join-Path $main 'orig\disc') -Filter *.iso | Select-Object
 $set = [ordered]@{ PS2_USER_DIR = $d; PS2_MEMCARD_DIR = $card; PS2_HEADLESS = '1'; PS2_AUDIO_NULL = '1'; PS2_ISO = $iso.FullName;
     PS2_LOAD_LOG = '1'; PS2_AI_POPLOG = '1'; PS2_GS_PRESENT_SIZE = '2560x1440'; PS2_WATCHDOG = "$Seconds";
     PS2_AI_WEIGHTS = (Join-Path $wt 'build\models\x4plus.bin'); PS2_INPUT = '@187D80/1DD96C+30:start:10';
-    PS2_TASK_FILE = $tasks; PS2_POKE_FILE = $pokes; PS2_DUMP_FRAMES = $null; PS2_INTRO = $null }
+    PS2_TASK_FILE = $tasks; PS2_POKE_FILE = $pokes; PS2_DUMP_FRAMES = $null; PS2_INTRO = $null; PS2_WARP_TASK = $null;
+    PS2_INPUT_FILE = (Join-Path $d 'input.txt') }
+Set-Content -Path (Join-Path $d 'input.txt') -Value '' -Encoding ascii
+if ($Retry) { $set.PS2_WARP_TASK = ($made | Select-String 'PS2_WARP_TASK=(\S+)').Matches[0].Groups[1].Value }
 foreach ($e in ($Extra -split ';' | Where-Object { $_ })) { $a, $b = $e -split '=', 2; $set[$a.Trim()] = $b }
 $saved = @{}
 foreach ($k in $set.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $set[$k]) }
@@ -59,12 +63,24 @@ function Wait-Load([string]$wid, [int]$from) {
     $a = Wait-Log "load end \(wid $wid\)" $from 60
     if ($a -lt 0) { return -1 }
     $t = Read-Log
-    $e = $t.IndexOf("load end (wid $wid)", $from)
+    $m = [regex]::Match($t.Substring($from), "load end \(wid $wid\)")
+    $e = $from + $m.Index
     $b = Wait-Log '3D on' $e 30
     if ($b -lt 0) { return $a }
     return $b
 }
-$pos = Wait-Load '8' 0                              # (title -> hub)
+if ($Retry) {                                     # (title -> the job (direct) -> Job Failed -> X: the retry)
+    $pos = Wait-Load '[1-9]\d*' 0
+    if ($pos -lt 0) { $NoTravel = $true; $k = 99 }
+    for ($k = 0; $pos -ge 0 -and $k -lt 60 -and -not $p.HasExited; $k++) {
+        Start-Sleep -Seconds 2
+        $t = Read-Log
+        if ([regex]::Matches($t.Substring($pos), 'load end \(wid').Count -ge 1 -and [regex]::IsMatch($t.Substring($pos), '3D on')) { Start-Sleep -Seconds 4; break }
+        if ($k -ge 10) { Add-Content -Path (Join-Path $d 'input.txt') -Value '+0:cross:8' -Encoding ascii }
+    }
+    $NoTravel = $true
+}
+else { $pos = Wait-Load '8' 0 }                     # (title -> hub)
 if ($pos -ge 0 -and -not $NoTravel) {
     Start-Sleep -Seconds 6
     $pos = (Read-Log).Length
