@@ -46,7 +46,16 @@ $la = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'light_s
         '-Every', '1', '-Phase', "$Phase", '-Fps', $Fps, '-Seconds', "$(if ($Seconds) { $Seconds } else { [int](240 + $Frames * 0.4) })", '-Tag', $Tag, '-Ini', $owner,
         '-Extra', $ex, '-PadAll', $pad)
 if ($Mode -eq 'dump') { $la += '-NoAB' }
+$watch = $null
+if ($Mode -ne 'cost') {   # (the game runs until -Seconds: stop it once every picture of the window is written)
+    $fr = Join-Path $wt "build\warp\light_$($scene)__$Tag\frames"
+    $gexe = "sly2_warp_light_$($scene)__$Tag"
+    $cmd = "`$n0 = -1; while (`$true) { Start-Sleep 10; `$n = @(Get-ChildItem '$fr' -Filter 'frame_*.bmp' -ErrorAction SilentlyContinue).Count; " +
+           "if (`$n -ge $($Frames - 1) -and `$n -eq `$n0) { Start-Sleep 5; Stop-Process -Name '$gexe' -Force -ErrorAction SilentlyContinue; break }; `$n0 = `$n }"
+    $watch = Start-Process powershell -ArgumentList '-NoProfile', '-Command', $cmd -WindowStyle Hidden -PassThru
+}
 powershell @la | Out-Null
+if ($watch -and -not $watch.HasExited) { Stop-Process -Id $watch.Id -Force -ErrorAction SilentlyContinue }
 Remove-Item Env:\M9_GAME_EXE -ErrorAction SilentlyContinue
 $d = Join-Path $wt "build\light\shots\$($scene)__$Tag"
 $n = @(Get-ChildItem $d -Filter 'frame_*.bmp' -ErrorAction SilentlyContinue).Count

@@ -47,9 +47,10 @@ static struct {
     uint32_t cam_serial;
     int mv_ok;                           /* this frame's motion-vector surface was drawn for TAA (cleared to TAA_NOMV) */
     /* resources */
-    ID3D11Texture2D *prep, *mot[2], *hist[2];
-    ID3D11RenderTargetView *prep_rtv, *mot_rtv[2], *hist_rtv[2];
-    ID3D11ShaderResourceView *prep_srv, *mot_srv[2], *hist_srv[2];
+    ID3D11Texture2D *prep, *mot[2], *hist[2], *tiles;
+    ID3D11RenderTargetView *prep_rtv, *mot_rtv[2], *hist_rtv[2], *tiles_rtv;
+    ID3D11ShaderResourceView *prep_srv, *mot_srv[2], *hist_srv[2], *tiles_srv;
+    uint64_t kept_frame;                 /* TA.kept at the last resolve: moving entries drawn since (the dilation's tiles) */
     int rw, rh, ow, oh, cur, hist_ok;
     uint32_t r2f, last_r2f;              /* modern frames that drew 3D; at the last resolve (a gap: the history is stale) */
     uint64_t last_grid;                  /* M.grid at the last resolve (a grid frame between: stale) */
@@ -91,6 +92,7 @@ static int taa_enabled(void) {
 
 static void taa_release(void) {
     GPU_RELEASE(TA.prep_rtv); GPU_RELEASE(TA.prep_srv); GPU_RELEASE(TA.prep);
+    GPU_RELEASE(TA.tiles_rtv); GPU_RELEASE(TA.tiles_srv); GPU_RELEASE(TA.tiles);
     for (int i = 0; i < 2; i++) {
         GPU_RELEASE(TA.mot_rtv[i]); GPU_RELEASE(TA.mot_srv[i]); GPU_RELEASE(TA.mot[i]);
         GPU_RELEASE(TA.hist_rtv[i]); GPU_RELEASE(TA.hist_srv[i]); GPU_RELEASE(TA.hist[i]);
@@ -116,7 +118,7 @@ static int taa_ensure(int rw, int rh, int ow, int oh) {
     TA.cb = NULL;
     taa_release();
     TA.cb = cb;
-    int ok = taa_tex(&TA.prep, &TA.prep_rtv, &TA.prep_srv, rw, rh);
+    int ok = taa_tex(&TA.prep, &TA.prep_rtv, &TA.prep_srv, rw, rh) && taa_tex(&TA.tiles, &TA.tiles_rtv, &TA.tiles_srv, (rw + 7) / 8, (rh + 7) / 8);
     for (int i = 0; i < 2 && ok; i++)
         ok = taa_tex(&TA.mot[i], &TA.mot_rtv[i], &TA.mot_srv[i], rw, rh) && taa_tex(&TA.hist[i], &TA.hist_rtv[i], &TA.hist_srv[i], ow, oh);
     if (!ok) { taa_release(); return 0; }
@@ -226,8 +228,8 @@ static int taa_owns_sharpen(void) { return TA.on; }
 
 /* after each pass: its target and every source unbound (a view of a resource still bound as the target would be refused) */
 static void taa_unbind(void) {
-    ID3D11ShaderResourceView* none[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 40, 7, none);
+    ID3D11ShaderResourceView* none[8] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 40, 8, none);
     ID3D11RenderTargetView* nr = NULL;
     ID3D11DeviceContext_OMSetRenderTargets(gpu_rt.ctx, 1, &nr, NULL);   /* (also unbinds the counters' view) */
 }
@@ -291,7 +293,9 @@ static void taa_post(void) {
     t_p[3] = sh;
     t_p2[0] = TA.dis_tol; t_p2[1] = reset ? 0.0f : 1.0f; t_p2[2] = (float)TA.dbg; t_p2[3] = TA.dil_tol;
     int have_mv = M.mv_frames && M.mv_srv && M.mv_w == c->w && M.mv_h == c->h && M.mv_n == z->n && TA.mv_ok;
-    t_p3[0] = have_mv ? 1.0f : 0.0f; t_p3[1] = TA.dilate ? 1.0f : 0.0f;
+    int moving = TA.kept != TA.kept_frame;   /* (the motion pass drew moving entries this frame: else nothing to dilate) */
+    TA.kept_frame = TA.kept;
+    t_p3[0] = have_mv ? 1.0f : 0.0f; t_p3[1] = TA.dilate && moving ? 1.0f : 0.0f;
     if (TA.stats && !TA.st_buf) {        /* (diagnostics) 8 counters, raw */
         D3D11_BUFFER_DESC bd;
         memset(&bd, 0, sizeof bd);
@@ -327,7 +331,12 @@ static void taa_post(void) {
     lt_pass(TA.prep_rtv, c->w, c->h, ms ? GPU_SH_ps_taa_prep1 : GPU_SH_ps_taa_prep0, off);
     taa_unbind();
     /* 2. exact draws beside a moving object at its depth (its outlines) move with it */
-    lt_srv(46, TA.prep_srv);
+    if (t_p3[1] > 0.0f) {                /* (8 x 8 tiles with a moving entry near: the dilation looks only there) */
+        lt_srv(46, TA.prep_srv);
+        lt_pass(TA.tiles_rtv, (c->w + 7) / 8, (c->h + 7) / 8, GPU_SH_ps_taa_tiles, off);
+        taa_unbind();
+    }
+    lt_srv(46, TA.prep_srv); lt_srv(47, TA.tiles_srv);
     lt_pass(TA.mot_rtv[nx], c->w, c->h, GPU_SH_ps_taa_dilate, off);
     taa_unbind();
     /* 3. the resolve into the new history */

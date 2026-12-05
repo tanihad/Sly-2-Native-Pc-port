@@ -77,10 +77,20 @@ float4 ps_taa_prep(float4 pos : SV_Position) : SV_Target {
 }
 
 Texture2D<float4> t_prep : register(t46);
+// (8 x 8 tiles) a moving entry's pixel within 6 pixels of the tile: only there may an exact draw take its motion
+float4 ps_taa_tiles(float4 pos : SV_Position) : SV_Target {
+    int2 T = int2(pos.xy) * 8 - 6, mx = int2(t_ren.xy) - 1;
+    [loop] for (int y = 0; y < 20; y++)
+        [loop] for (int x = 0; x < 20; x++)
+            if (t_prep.Load(int3(clamp(T + int2(x, y), int2(0, 0), mx), 0)).w > 0.75) return float4(1, 1, 1, 1);
+    return float4(0, 0, 0, 0);
+}
+Texture2D<float4> t_tiles : register(t47);
 float4 ps_taa_dilate(float4 pos : SV_Position) : SV_Target {
     int2 P = int2(pos.xy);
     float4 c = t_prep.Load(int3(P, 0));
     if (c.w > 0.75 || t_p3.y < 0.5 || t_p3.x < 0.5) return c;
+    if (t_tiles.Load(int3(P >> 3, 0)).x < 0.5) return c;   // (no moving entry near)
     int2 mx = int2(t_ren.xy) - 1;
     static const int2 dirs[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, -1), int2(1, -1), int2(-1, 1) };
     float best = t_p2.w;
