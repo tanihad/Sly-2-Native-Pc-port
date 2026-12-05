@@ -9,17 +9,27 @@ main 8cd7f3b).
   `PS2_LOAD_LOG=1` prints a timeline ("[load] t <s> v<vblank> ...": transition queued, load begin/end with EE CPU and
   disc reads, movie begin/end, widCurrent / wipe / pending changes).
 
+- [game] intro option (settings.c/h, menu.c/h Display > Start-up intro), runtime/intro.c + patches intro_*: legal screen
+  dropped from the playlist, opening skipped through its own START condition (waits for card worker + Reimagined title list).
+- gpu_tex_ai.h: gpu_ai_level_ready (the level's own AI list built), gpu_art_uses (3D on/off for the load log).
+- runtime/fastload.c + gs_thread.c: VBlank pictures not queued while the previous is in flight during start-up / loads
+  (Reimagined: only once the level's list is ready). PS2_FASTLOAD=0 off. GS wait reasons in the load log.
+- scripts/load_times.ps1 (+ -Retry: m1_neela Job Failed -> X). notes/loading.md draft. run_tests 16/16, 28 unit suites pass.
+
 ## In progress
-- intro skip design (below), then the load-type measurements.
+- locked measurement session build\loadtimes\session.ps1 (b1,a1,brt,art,b2,a2 -> session1.txt); gpu_diff_all running.
 
 ## Next
-1. Option [game] intro (skip | show), Options menu row, patches: drop the legal movie from the boot playlist; answer the
-   opening's scripted START check (0x1E4050 site) once the title's AI preload is done (Reimagined) or at once.
-2. Measurement script (scripts/load_times.ps1): boot->title, title->hub, hub->job (PS2_TASK_SET j<oid>:<world>),
-   job->hub (w<world>), death/retry, warps; owner's settings, warm cache seed build\prebuild\texcache_warm.
-3. Remove artificial waits found; gates; notes/loading.md.
+1. Fill notes/loading.md table from session1.txt; progress.md entry.
+2. Gates: m9_exact S1+S3 -Game (base copy of main build\gpu_diff_mixed_s1\gs_replay.exe), tex_pop_gate,
+   gfx_stress_gate -Cold (in the lock), playthrough (saves/loads, deaths, job starts).
+3. Cleanup build dir (keep final exe), mark complete.
 
 ## Findings / traps
+- Movie skip exists in the game (0x1B3DB4 mask 0x91F) except movie 0x2A39A8 on first view per session (flag 0x2F68F8).
+- Death by poking sly.hpCur (0x3D4AB0) = 0 does nothing; the retry scenario (Neyla bored -> Job Failed -> X) stands in.
+- Unlocked runs are meaningless for timing (other jobs: 15-40 VBlanks/s, wipes 20 s).
+- One unlocked skip run (rt1) lost the title START (no transition); not reproduced (rt3 OK) - recheck in playthrough.
 - **[IO.File] paths are relative to the .NET current directory = the MAIN checkout**, not PowerShell's location: always
   pass absolute paths ("$PWD\..."). (Once wrote to main by accident; reverted with git checkout, nothing else touched.)
 - git is not on PATH: use C:\Users\tanih\Projects\sly2-decomp\tools\git\cmd.
