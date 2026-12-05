@@ -2,6 +2,12 @@
 
 ## Resume here (read first in a new session)
 
+**2026-12-05: resumed integ (combined gates on 2bfbd34), chars, prepall; owner picked four more, launched in parallel from
+8cd7f3b (worktrees sly2-worktrees\<name>, next/<name>, notes/wip/<name>.md): mips (mipmaps + anisotropic, distant
+shimmer), upscale (own TAA + temporal upscaling; FSR/DLSS = download request only), animsmooth (measure what steps at 165 Hz,
+fix at the source), fastload (skip intro logos option, faster loads). Remaining idea list given to the owner (ultrawide/FOV,
+mouse, DualSense extras, photo mode, saves, tracker, accessibility, Deck/Linux, mods, Sly 3) - not picked yet.**
+
 **2026-12-04: merged hdr (44b42b9), hudhd (36b838f), charshadow (82b9965), water (2bfbd34); test build 0.1.1359 in
 dist\Sly2 for the owner to test. The owner said stop: all jobs paused.** Each branch passed its own full gates; the
 combined tree has only run_tests (16/16). Paused and resumable from their checkpoints: integ (combined gates on 2bfbd34,
