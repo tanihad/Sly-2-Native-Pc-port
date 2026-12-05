@@ -43,6 +43,16 @@ static uint8_t* read_luma(const char* path, int* ow, int* oh) {
 }
 
 static int cmp(const void* a, const void* b) { return strcmp(*(char* const*)a, *(char* const*)b); }
+static uint64_t file_hash(const char* path) {   /* (FNV-1a over every 16th byte: a VBlank that repeated the last picture) */
+    FILE* f = fopen(path, "rb");
+    if (!f) return 0;
+    static uint8_t buf[1 << 20];
+    uint64_t h = 1469598103934665603ull;
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) for (size_t i = 0; i < n; i += 16) { h ^= buf[i]; h *= 1099511628211ull; }
+    fclose(f);
+    return h;
+}
 static char** list(const char* dir, int* n) {
     char pat[1024];
     snprintf(pat, sizeof pat, "%s\\frame_*.bmp", dir);
@@ -57,6 +67,18 @@ static char** list(const char* dir, int* n) {
     } while (FindNextFileA(h, &fd));
     FindClose(h);
     qsort(names, *n, sizeof *names, cmp);
+    /* repeated pictures (VBlanks without a new game frame) left out: the runs repeat at different VBlanks */
+    int m = 0; uint64_t last = 0;
+    for (int i = 0; i < *n; i++) {
+        char p[1200];
+        snprintf(p, sizeof p, "%s\\%s", dir, names[i]);
+        uint64_t hh = file_hash(p);
+        if (i && hh == last) continue;
+        last = hh;
+        names[m++] = names[i];
+    }
+    if (m < *n) printf("%s: %d repeated pictures left out\n", dir, *n - m);
+    *n = m;
     return names;
 }
 

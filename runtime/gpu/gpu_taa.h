@@ -57,6 +57,10 @@ static struct {
     uint8_t skip[4096];                  /* the motion-vector pass: entries moving with the camera (taa_skip) */
     uint64_t skipped, kept;
     ID3D11Buffer* cb;
+    /* (PS2_TAA_STATS=1) the resolve's counters (taa.hlsl t_stat), read back every 600 resolves */
+    int stats;
+    ID3D11Buffer *st_buf, *st_rd;
+    ID3D11UnorderedAccessView* st_uav;
     /* statistics */
     uint64_t frames, resets, mv_draws, cam_frames, sharp_frames;
 } TA;
@@ -71,6 +75,7 @@ static void taa_env(void) {
     e = getenv("PS2_TAA_MVALL"); TA.mvall = e && *e == '1';
     e = getenv("PS2_TAA_DBG"); TA.dbg = e && *e ? atoi(e) : 0;
     e = getenv("PS2_TAA_LOG"); TA.log = e && *e ? atoi(e) : 0;
+    e = getenv("PS2_TAA_STATS"); TA.stats = e && *e == '1';
     TA.alpha = lt_envf("PS2_TAA_ALPHA", 0.1f);
     TA.alpha_mv = lt_envf("PS2_TAA_ALPHA_MOVE", 0.25f);
     TA.gamma = lt_envf("PS2_TAA_GAMMA", 1.25f);
@@ -91,6 +96,7 @@ static void taa_release(void) {
         GPU_RELEASE(TA.hist_rtv[i]); GPU_RELEASE(TA.hist_srv[i]); GPU_RELEASE(TA.hist[i]);
     }
     GPU_RELEASE(TA.cb);
+    GPU_RELEASE(TA.st_uav); GPU_RELEASE(TA.st_buf); GPU_RELEASE(TA.st_rd);
     TA.rw = TA.rh = TA.ow = TA.oh = 0;
     TA.hist_ok = 0;
     TA.have = 0;
@@ -223,7 +229,7 @@ static void taa_unbind(void) {
     ID3D11ShaderResourceView* none[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
     ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 40, 7, none);
     ID3D11RenderTargetView* nr = NULL;
-    ID3D11DeviceContext_OMSetRenderTargets(gpu_rt.ctx, 1, &nr, NULL);
+    ID3D11DeviceContext_OMSetRenderTargets(gpu_rt.ctx, 1, &nr, NULL);   /* (also unbinds the counters' view) */
 }
 
 /* the resolve (at the resolve point, after light_post): the frame's picture with the history, then sharpened */
@@ -286,6 +292,25 @@ static void taa_post(void) {
     t_p2[0] = TA.dis_tol; t_p2[1] = reset ? 0.0f : 1.0f; t_p2[2] = (float)TA.dbg; t_p2[3] = TA.dil_tol;
     int have_mv = M.mv_frames && M.mv_srv && M.mv_w == c->w && M.mv_h == c->h && M.mv_n == z->n && TA.mv_ok;
     t_p3[0] = have_mv ? 1.0f : 0.0f; t_p3[1] = TA.dilate ? 1.0f : 0.0f;
+    if (TA.stats && !TA.st_buf) {        /* (diagnostics) 8 counters, raw */
+        D3D11_BUFFER_DESC bd;
+        memset(&bd, 0, sizeof bd);
+        bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+        static const uint32_t z0[8];
+        D3D11_SUBRESOURCE_DATA sd = { z0, 0, 0 };
+        if (SUCCEEDED(ID3D11Device_CreateBuffer(gpu_rt.dev, &bd, &sd, &TA.st_buf))) {
+            D3D11_UNORDERED_ACCESS_VIEW_DESC ud;
+            memset(&ud, 0, sizeof ud);
+            ud.Format = DXGI_FORMAT_R32_TYPELESS; ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+            ud.Buffer.NumElements = 8; ud.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+            ID3D11Device_CreateUnorderedAccessView(gpu_rt.dev, (ID3D11Resource*)TA.st_buf, &ud, &TA.st_uav);
+            bd.Usage = D3D11_USAGE_STAGING; bd.BindFlags = 0; bd.MiscFlags = 0; bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            ID3D11Device_CreateBuffer(gpu_rt.dev, &bd, NULL, &TA.st_rd);
+        }
+        if (!TA.st_uav || !TA.st_rd) TA.stats = 0;
+    }
+    t_p3[2] = TA.stats ? 1.0f : 0.0f;
     ID3D11DeviceContext_UpdateSubresource(gpu_rt.ctx, (ID3D11Resource*)TA.cb, 0, NULL, k, 0, 0);
     unbind_all();
     ID3D11Buffer* b = TA.cb;
@@ -307,8 +332,34 @@ static void taa_post(void) {
     taa_unbind();
     /* 3. the resolve into the new history */
     lt_srv(42, c->psrv); lt_srv(43, TA.hist_srv[TA.cur]); lt_srv(44, TA.mot_srv[nx]); lt_srv(45, TA.mot_srv[TA.cur]);
+    if (TA.stats) {                      /* (the counters beside the target) */
+        ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(gpu_rt.ctx, 1, &TA.hist_rtv[nx], NULL, 1, 1, &TA.st_uav, NULL);
+        set_viewport(c->pw, c->ph);
+        set_scissor(0, 0, c->pw, c->ph);
+        set_blend(off);
+        set_ps(gpu_ps(GPU_SH_ps_taa_resolve));
+        ID3D11DeviceContext_Draw(gpu_rt.ctx, 3, 0);
+        gpu_rt.n_draws++;
+        ID3D11UnorderedAccessView* nu = NULL;
+        ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(gpu_rt.ctx, 0, NULL, NULL, 1, 1, &nu, NULL);
+    } else
     lt_pass(TA.hist_rtv[nx], c->pw, c->ph, GPU_SH_ps_taa_resolve, off);
     taa_unbind();
+    if (TA.stats && TA.frames % 600 == 0) {
+        ID3D11DeviceContext_CopyResource(gpu_rt.ctx, (ID3D11Resource*)TA.st_rd, (ID3D11Resource*)TA.st_buf);
+        D3D11_MAPPED_SUBRESOURCE mp;
+        if (SUCCEEDED(ID3D11DeviceContext_Map(gpu_rt.ctx, (ID3D11Resource*)TA.st_rd, 0, D3D11_MAP_READ, 0, &mp))) {
+            uint32_t v[8];
+            memcpy(v, mp.pData, sizeof v);
+            ID3D11DeviceContext_Unmap(gpu_rt.ctx, (ID3D11Resource*)TA.st_rd, 0);
+            static uint32_t pv[8];
+            uint32_t d[8];
+            for (int i = 0; i < 8; i++) { d[i] = v[i] - pv[i]; pv[i] = v[i]; }
+            gpu_log("taa-stats: result vs this frame (luma): > 16 in %.3f%%, > 32 in %.3f%% of pixels; moving characters (%.2f%% of "
+                    "pixels): > 16 in %.3f%%, > 32 in %.3f%%", d[0] ? 100.0 * d[1] / d[0] : 0.0, d[0] ? 100.0 * d[2] / d[0] : 0.0,
+                    d[0] ? 100.0 * d[3] / d[0] : 0.0, d[3] ? 100.0 * d[4] / d[3] : 0.0, d[3] ? 100.0 * d[5] / d[3] : 0.0);
+        }
+    }
     /* 4. sharpened onto the picture (RGB) */
     lt_srv(43, TA.hist_srv[nx]);
     lt_pass(c->prtv, c->pw, c->ph, GPU_SH_ps_taa_sharpen, blend_state(BL_OFF, 7));

@@ -104,6 +104,9 @@ Texture2D<float4> t_hist : register(t43);
 Texture2D<float4> t_mot : register(t44);
 Texture2D<float4> t_motp : register(t45);
 SamplerState t_lin : register(s0);
+// (PS2_TAA_STATS=1) how far the result moved from the current frame (luma): pixels, > 16 / 255, > 32 / 255 - all, and those
+// moving with an entry (characters) - read back by gpu_taa.h: the history's trails / smear in numbers
+RWByteAddressBuffer t_stat : register(u1);
 
 float3 taa_ycc(float3 c) { return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0.0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25))); }
 float3 taa_rgb(float3 y) { return float3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z); }
@@ -179,6 +182,18 @@ float4 ps_taa_resolve(float4 pos : SV_Position) : SV_Target {
         o = (cy * wc + h * wh) / (wc + wh);
     }
     float3 rgb = saturate(taa_rgb(o));
+    if (t_p3.z > 0.5) {
+        float dl = abs(o.x - cy.x) * 255.0;
+        uint mv = m.w > 0.85 ? 3u : 0u;
+        t_stat.InterlockedAdd(0u, 1u);
+        if (dl > 16.0) t_stat.InterlockedAdd(4u, 1u);
+        if (dl > 32.0) t_stat.InterlockedAdd(8u, 1u);
+        if (mv) {
+            t_stat.InterlockedAdd(12u, 1u);
+            if (dl > 16.0) t_stat.InterlockedAdd(16u, 1u);
+            if (dl > 32.0) t_stat.InterlockedAdd(20u, 1u);
+        }
+    }
     if (t_p2.z > 0.5) {                             // (debug views: PS2_TAA_DBG)
         if (t_p2.z < 1.5) rgb = own.w > 0.95 ? float3(1, 0, 0) : own.w > 0.85 ? float3(0, 0, 1) : own.w > 0.4 ? float3(0, 0.6, 0) : own.w > 0.2 ? float3(0.5, 0.5, 0.5) : float3(0, 0, 0);
         else rgb = lerp(rgb * 0.5, float3(1, 0, 1), valid ? dis : 1.0);
