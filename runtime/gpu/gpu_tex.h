@@ -22,9 +22,9 @@
  *           PS2_TEX_DEDITHER=0 (no dither resolve), PS2_TEX_DD_RANGE / _DENSE / _SHARP,
  *           PS2_TEX_BIAS, PS2_TEX_MB, PS2_TEX_FRAME, PS2_TEX_HD=0, PS2_TEX_DUMP=1, PS2_TEX_LOG=1, PS2_TEX_SPLIT=1. In-run
  *           A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=128 (R8P_TEX).
- *   mips    (notes/enhanced-textures.md "Distant surfaces") Reimagined samples at LOD bias 0 (images and surface maps) from
+ *   mips    (notes/enhanced-textures.md "Distant surfaces") Faithful and Reimagined sample at LOD bias -0.25 (surface maps 0) from
  *           a windowed-sinc mip chain; the anisotropic level follows the Quality (gfx.c). PS2_TEX_MIPS=0: 0.1.1359's
- *           sampling; PS2_TEX_MIPS_F=1 Faithful too; PS2_TEX_BIAS_R / _BIAS_N / _MIPF; in-run A/B PS2_GPU_AB_R8=1048576. */
+ *           sampling; PS2_TEX_MIPS_F=0 Faithful keeps it; PS2_TEX_LOD / _LOD_N / _MIPF; in-run A/B PS2_GPU_AB_R8=1048576. */
 
 static volatile LONG tcf_on = 0;         /* graphics.textures (gfx.c); 0 until the settings say otherwise (tools, tests) */
 void gpu_tex_config(int on) { InterlockedExchange(&tcf_on, on ? 1 : 0); }
@@ -82,7 +82,7 @@ static struct {
     int env, env_on, up, aniso, hd, dump, log, split, scale, init, failed, dbg;
     float sharp, bias, sig_c, sig_a, edge, flat, detail, dd, dd_rng, dd_sharp, dd_dense;
     /* (mips) distant surfaces: mips (1: on), Faithful too (PS2_TEX_MIPS_F), the anisotropic level the samplers were made
-     * with, PS2_TEX_ANISO given, the LOD bias of Reimagined's images / of its surface maps, the mip filter (0 cubic, 1 the
+     * with, PS2_TEX_ANISO given, the new LOD bias of the images / of the surface maps, the mip filter (0 cubic, 1 the
      * 6-tap windowed sinc) */
     int mips, mips_f, smp_aniso, aniso_env, mipf;
     float bias_r, bias_n;
@@ -135,12 +135,13 @@ static void et_env(void) {
     if (ET.aniso < 1) ET.aniso = 1;
     if (ET.aniso > 16) ET.aniso = 16;
     /* (mips) PS2_TEX_MIPS=0: 0.1.1359's distant-surface sampling everywhere (bias -0.75 on images and maps, cubic mips,
-     * 16x whatever the Quality); PS2_TEX_MIPS_F=1: Faithful gets it too; PS2_TEX_BIAS_R / _BIAS_N: Reimagined's LOD bias
-     * of the colour / of the surface maps; PS2_TEX_MIPF=0|1: the mip filter of the new sampling */
+     * 16x whatever the Quality); PS2_TEX_MIPS_F=0: Faithful keeps 0.1.1359's (Reimagined alone gets the new one);
+     * PS2_TEX_LOD / _LOD_N: the new sampling's LOD bias of the colour (-0.25) / of the surface maps (0); PS2_TEX_MIPF=0|1:
+     * its mip filter (1: the 6-tap windowed sinc). PS2_TEX_BIAS stays 0.1.1359's bias (-0.75: PS2_TEX_MIPS=0, A phases) */
     e = getenv("PS2_TEX_MIPS"); ET.mips = !(e && *e == '0');
-    e = getenv("PS2_TEX_MIPS_F"); ET.mips_f = e && *e == '1';
-    ET.bias_r = et_envf("PS2_TEX_BIAS_R", 0.0f);
-    ET.bias_n = et_envf("PS2_TEX_BIAS_N", 0.0f);
+    e = getenv("PS2_TEX_MIPS_F"); ET.mips_f = !(e && *e == '0');
+    ET.bias_r = et_envf("PS2_TEX_LOD", -0.25f);
+    ET.bias_n = et_envf("PS2_TEX_LOD_N", 0.0f);
     ET.mipf = (int)et_envf("PS2_TEX_MIPF", 1.0f);
     ET.sharp = et_envf("PS2_TEX_SHARP", 2.2f);     /* unsharp mask at the source scale */
     ET.sig_c = et_envf("PS2_TEX_SIGMA_C", 0.35f);  /* steered kernel: across the edge (source texels) */
@@ -161,7 +162,7 @@ static int et_cfg(void) {                /* the setting (work happens while it i
     return !ET.failed && (ET.env_on >= 0 ? ET.env_on : tcf_on > 0 || tcf_look > 0);
 }
 static int et_enabled(void) { return et_cfg() && ET.init && r8p_on(R8P_TEX); }   /* draws use the images */
-/* (mips) the new distant-surface sampling for this look: Reimagined (Faithful with PS2_TEX_MIPS_F=1; Retro never draws
+/* (mips) the new distant-surface sampling for this look: Faithful and Reimagined (PS2_TEX_MIPS_F=0: Reimagined; Retro never draws
  * these images) */
 static int et_mips_look(void) { return ET.mips && (ra_on_now || ET.mips_f); }
 static int et_aniso_want(void) { return ET.aniso_env || !ET.mips ? ET.aniso : (int)tcf_aniso; }
@@ -256,9 +257,9 @@ static int et_init(void) {
     }
     ET.init = 1;
     gpu_log("tex: Enhanced textures on (scale %dx, sharpen %.2f, anisotropic %dx, budget %u MB%s; distant surfaces: %s, "
-            "LOD bias %.2f / Reimagined %.2f, maps %.2f, mip filter %s)", ET.up ? ET.scale : 1,
-            ET.sharp, ET.smp_aniso, ET.budget_mb, ET.hd ? ", HD folder" : "", ET.mips ? ET.mips_f ? "Faithful + Reimagined" : "Reimagined" : "off",
-            ET.bias, ET.bias_r, ET.bias_n, ET.mipf ? "windowed sinc" : "cubic");
+            "LOD bias %.2f (0.1.1359: %.2f), maps %.2f, mip filter %s)", ET.up ? ET.scale : 1,
+            ET.sharp, ET.smp_aniso, ET.budget_mb, ET.hd ? ", HD folder" : "", ET.mips ? ET.mips_f ? "Faithful + Reimagined" : "Reimagined" : "off (0.1.1359)",
+            ET.bias_r, ET.bias, ET.bias_n, ET.mipf ? "windowed sinc" : "cubic");
     return 1;
 }
 
@@ -1261,11 +1262,11 @@ static void et_frame_body(void) {
 static void et_bind_ps(int w) {
     ID3D11DeviceContext* c = gpu_rt.ctx;
     /* (mips) the LOD bias: 0.1.1359's -0.75 on the images and the surface maps sampled up to ~1.7 texels per pixel - the
-     * crisp 4x images then alias (shimmer in motion); the new sampling (Reimagined; R8P_MIPS: B phases of an in-run A/B)
-     * takes the mip the pixel's footprint asks for */
+     * crisp 4x images then alias (shimmer in motion); the new sampling (R8P_MIPS: B phases of an in-run A/B) takes the
+     * colour at -0.25 from the windowed-sinc chain (as sharp as an ideal 16 x 16 supersampled picture in scripts/mip_sim.c,
+     * 0.6x its crawl) and the surface maps at 0 (an aliased normal makes the lighting sparkle) */
     int nw = et_mips_look() && r8p_on(R8P_MIPS);
-    float bc = nw ? (ra_on_now ? ET.bias_r : 0.0f) : ET.bias, bn = nw ? (ra_on_now ? ET.bias_n : 0.0f) : ET.bias;
-    if (nw && !ra_on_now && getenv("PS2_TEX_BIAS")) bc = bn = ET.bias;   /* (Faithful with PS2_TEX_MIPS_F: PS2_TEX_BIAS wins) */
+    float bc = nw ? ET.bias_r : ET.bias, bn = nw ? ET.bias_n : ET.bias;
     float v[8] = { exp2f(bc), ET.split ? (float)(w / 2) : -1.0f, (float)ET.dbg, ra_on_now && ebc_ab() && r8p_on(R8P_TEXBC) ? 1.0f : 0.0f,
                    exp2f(bn), 0.0f, 0.0f, 0.0f };
     if (memcmp(v, ET.pcb_val, sizeof v)) {
