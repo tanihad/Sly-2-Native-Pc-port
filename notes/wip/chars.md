@@ -31,20 +31,19 @@ different AI model clearly better for character textures (no downloads).
   geometry - part A).
 
 ## In progress
-- Gates. Done: run_tests 16/16; unit suites 27/28 (shot fails under load: rerun quiet); gpu_diff_all 28/28; m9_exact S1+S3
-  -Game all identical; compiled shaders: all 344 existing byte-identical, 5 new; r2_sweep Faithful 8/9 (ep1 tfo NO DATA
-  under load: rerunning), then Reimagined ep1 / m2_boardroom tfo, mf.
-- Visual: ep1 hub (fixed dt, pad "+2000:cross:6,+700:dump:4", separate off / on runs): Sly's tail / limbs round, outline
-  follows the curve. DBG=3: Sly fully covered (head too, class 11). Safehouse crew (Bentley, Murray) mostly drawn EXACT by
-  the capture (why 4 header / 6 guard band / 8 lit): not tessellated, their outlines not curved (consistent).
-- Cost (GPU lock, in-run A/B 16384, PS2_GPU_PROF): first run under heavy contention: ep1 hub r2 +0.10 ms, m2_boardroom
-  r2 +0.46 ms (other untouched categories moved +-0.8 ms: noise). Factors made cheaper (High: 0.5 px, max 6) and mixed
-  plan chunks kept flat; second cost run (PS2_GPU_PROF=2: per-phase PS invocations too) pending the lock.
+- Main (8cd7f3b: hdr, hudhd, charshadow, water) merged (7f99e78): conflicts in gfx.c, gpu_exec.c (R8P bits: R8P_TESS is
+  now 65536, 16384 = hdr, 32768 = hudhd), r2_render.h, notes. Charshadow's per-frame map split (shadow_sel / shadow_lit)
+  keeps characters' casters flat (sub-pixel in the map); the game-lit mask (sel 3) stays tessellated.
+- Cost on a quiet GPU (before the merge, ep1 hub, Sly close, A/B, PS2_GPU_PROF=2): total 7.44 -> 8.22 ms: r2 +0.34 (PS
+  invocations +0.8 %, primitives 84.5k -> 128k), ff-line +0.32 (outline lines 2.2k -> 7.1k), reim-smap +0.08. Over budget
+  -> defaults made cheaper (High: tolerance 0.8 px, max factor 4; outline segments <= 3, tolerance 0.2 GS px). Re-measure.
+- Merged tree: run_tests 16/16; shaders: main's 356 byte-identical + 5 new. Correctness gates running (scratchpad
+  correct.ps1: units, gpu_diff_all, m9_exact, r2_sweep Faithful + Reimagined).
 
 ## Next
-1. Cost run 2 (scratchpad cost.ps1 = lock + ep1_hub + m2_boardroom A/B), then reim_stability_gate warm + -Cold,
-   reim_shadow_gate -Runs 3, gfx_stress_gate -Cold (each under the lock), unit shot rerun.
-2. Notes numbers, final report. Delete build\light, partb etc. at the end (keep build\rel\sly2.exe).
+1. After correctness: timed gates under the lock (scratchpad gates.ps1 with all steps: cost, stability warm / cold,
+   shadow gate -Runs 3, gfx_stress -Cold). If cost still > 0.4 ms: lower further (Medium-like factors on High).
+2. Notes numbers (notes/reimagined.md "Smoother characters"), report.
 ## Findings / traps
 - R2 vertices are final GS screen positions from VU-exact arithmetic (w = 1, noperspective); the outline lines are
   produced on the EE (r2_outline.c, the outline program in C) from separate winged-edge lists {a, v0, v1, b} and drawn
