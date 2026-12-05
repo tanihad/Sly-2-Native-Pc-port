@@ -3,13 +3,14 @@
 #   scripts\load_times.ps1 [-Exe <sly2.exe>] [-Tag t] [-Intro skip|show] [-NoTravel] [-Seed <texture cache dir>]
 # Steps: start (boot) -> title screen; START (Resume Game: an episode 2 save, warp.py, m2_boardroom_brawl available) ->
 # the ep2 hub; then, through PS2_TASK_FILE (runtime/warp.c level travel, the game's own functions): start the job
-# (j1588:10, as the game does from another level) -> job level; back to the hub (w8); Sly's health to 0 (PS2_POKE_FILE)
-# -> the game's death / retry; a level change to the ep1 hub (w2). Every load: transition queued -> load begin -> load end
+# (j1588:10, as the game does from another level) -> job level; back to the hub (w8); a level change to the ep1 hub (w2).
+# -Retry: an episode 1 save starting Neyla's chase; Sly stands still -> "Job Failed" -> X = the retry (the death mask /
+# retry path). -Play: in the hub pause -> Save and Quit to Title -> the title -> START (resume that save) -> a job start. Every load: transition queued -> load begin -> load end
 # -> first 3D frame. Owner's settings: 2560 x 1440, 100 %, MSAA 2x, thin outlines, modern filters, motion blur off,
 # Reimagined, lighting and textures enhanced, 165 fps; warm texture cache (a copy of -Seed). Timing run: take
 # C:\Users\tanih\Projects\sly2-worktrees\gpu-measure.lock first. Leaves only the summary (and -KeepLog's log).
 param([string]$Exe = '', [string]$Tag = 'lt', [string]$Intro = 'skip', [switch]$NoTravel, [string]$Seed = '',
-      [int]$Seconds = 240, [switch]$KeepLog, [string]$Extra = '', [switch]$JobOnly, [switch]$Retry)
+      [int]$Seconds = 240, [switch]$KeepLog, [string]$Extra = '', [switch]$JobOnly, [switch]$Retry, [switch]$Play)
 $wt = Split-Path $PSScriptRoot -Parent
 $main = 'C:\Users\tanih\Projects\sly2-decomp'
 $py = Join-Path $main '.venv\Scripts\python.exe'
@@ -80,6 +81,25 @@ if ($Retry) {                                     # (title -> the job (direct) -
     }
     $NoTravel = $true
 }
+elseif ($Play) {                                  # (-Play: save and quit to the title, resume that save, start a job)
+    $in = Join-Path $d 'input.txt'
+    $pos = Wait-Load '8' 0
+    Start-Sleep -Seconds 8
+    $pos = (Read-Log).Length
+    foreach ($tok in '+0:start:6', '+0:down:6', '+0:cross:6', '+0:up:6', '+0:cross:6') { Add-Content -Path $in -Value $tok -Encoding ascii; Start-Sleep -Milliseconds 1500 }
+    if ((Wait-Log 'title screen up' $pos 60) -ge 0) {
+        Start-Sleep -Seconds 2
+        $pos = (Read-Log).Length
+        Add-Content -Path $in -Value '+0:start:10' -Encoding ascii
+        [void](Wait-Load '8' $pos)
+        Start-Sleep -Seconds 4
+        $pos = (Read-Log).Length
+        Add-Content -Path $tasks -Value 'j1588:10' -Encoding ascii
+        [void](Wait-Load '10' $pos)
+        Start-Sleep -Seconds 4
+    }
+    $NoTravel = $true
+}
 else { $pos = Wait-Load '8' 0 }                     # (title -> hub)
 if ($pos -ge 0 -and -not $NoTravel) {
     Start-Sleep -Seconds 6
@@ -92,10 +112,6 @@ if ($pos -ge 0 -and -not $NoTravel) {
     Add-Content -Path $tasks -Value 'w8' -Encoding ascii                    # job -> hub
     [void](Wait-Load '8' $pos)
     Start-Sleep -Seconds 6
-    $pos = (Read-Log).Length
-    Add-Content -Path $pokes -Value '3D4AB0=0' -Encoding ascii              # Sly's health 0: death / retry
-    [void](Wait-Load '8' $pos)
-    Start-Sleep -Seconds 4
     $pos = (Read-Log).Length
     Add-Content -Path $tasks -Value 'w2' -Encoding ascii                    # level change: ep1 hub
     [void](Wait-Load '2' $pos)
