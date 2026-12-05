@@ -81,5 +81,7 @@ foreach ($s in 'A', 'B') {
     "  8x8 thr 12: $(& $chk (Join-Path $d $s) 12 64 - 0.12)"
     "  2x2 thr 6: $(& $chk (Join-Path $d $s) 6 64 - 0.12 '0,0,1,1' - 2)"
     "  2x2 thr 16: $(& $chk (Join-Path $d $s) 16 64 - 0.12 '0,0,1,1' - 2)"
+    $det = Join-Path $wt 'build\taa_detail.exe'
+    if (Test-Path $det) { "  detail: $(& $det (Join-Path $d $s) 0.12)" }
 }
 if (-not $Keep) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }

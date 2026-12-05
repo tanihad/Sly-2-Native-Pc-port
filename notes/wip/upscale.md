@@ -35,5 +35,12 @@ scale < 100 %; evaluate FSR 2/3 / DLSS / XeSS (no download). Owner: very sensiti
 - Presets decision; notes/taa.md; FSR/DLSS evaluation; gates.
 
 ## Findings / traps
+- Separate runs of the "deterministic" stability path are NOT picture-aligned at the pixel level (camera positions
+  differ between runs, not by whole frames) - a supersampled reference from another run cannot be compared per pixel
+  (taa_compare's error ~11 luma even for MSAA vs MSAA-like; its numbers meant nothing). Use the in-run A/B.
+- SRVs of a texture still bound as RTV are silently refused (black output) - unbind the target after each pass.
+- light_shots / hud_shots runs need -Seconds 500..900 on the shared machine (the dump window starts ~VBlank 6900).
+- PowerShell Start-Job children die with the tool's shell: use run_in_background commands.
+- A finished dump run keeps running until -Seconds: stop its exe once frames\ holds all pictures.
 - The MV pass leaves exact draws (sky, outlines, particles) at 0: outline pixels of a moving character get no motion
   (their Z is in front of the mesh: the GEQUAL MV draw fails) -> needs dilation / camera fallback.
