@@ -174,8 +174,9 @@ this runs (tcf_look 0, ra_on_now 0); the shared code only gained an unused slot 
 
 - The menu still hides Reimagined unless sly2.ini says `look = reimagined` (menu.c build_choices): the owner decides
   when both halves are in.
-- A "prepare all levels" button (needs a census of every level's textures from the disc data rather than walks; see
-  "Ready before first sight" below for why it was not done). (Shipping the weights: done, notes/install.md "AI model".)
+- A "prepare all levels" button: done (2026-12-04, next/prepall) - the census is the game itself, a hidden second copy
+  that loads every level from the title (notes/ai-textures.md "Prepare all levels"). (Shipping the weights: done,
+  notes/install.md "AI model".)
 - fp16 feature buffers: done (2026-11-12, "Lighter and faster": 155 MB, -22 % time).
 
 ## Look switch crash (owner, 0.1.1226, 2026-11-10)
@@ -301,7 +302,8 @@ the final images (only the scene's own fade-in changes).
   instead of showing Enhanced first; at a level start ~300 of ~600 show the original for 0.5-2 s (before: Enhanced
   after a similar delay, then the AI image swapped in). The list is written on that visit.
 - A cold cache's first visit shows Enhanced images for whatever stays in view; their AI images come when out of sight
-  or at the next visit. A "prepare all levels" pass (option b) is still the only way to a fully AI first visit.
+  or at the next visit. A "prepare all levels" pass (option b) is the way to a fully AI first visit: Options > Graphics >
+  Prepare all levels (2026-12-04, notes/ai-textures.md "Prepare all levels").
 - Switches: PS2_AI_READY=0 (old flow), PS2_AI_POPLOG=1 (ai-pop / ai-pre lines), PS2_GPU_FT=2 (a line per picture).
 
 ### Gates (code of this branch's last commit)
