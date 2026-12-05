@@ -80,7 +80,7 @@ void intro_button(ps2_ctx* ctx) {
     uint32_t mask = rd32(ctx->r[19].uw[0] + 0x10);
     if (!(mask & BTN_START) || rd32(WID_CURRENT) != 0) return;
     ULONGLONG waited = GetTickCount64() - armed_at;
-    if ((rd32(CARD_WORKER + 4) != 0xFFFFFFFFu || rd32(CARD_MODE) != 0) && waited < CARD_WAIT_MS) return;   /* (the boot's card check:
+    if (rd32(CARD_WORKER + 4) != 0xFFFFFFFFu && waited < CARD_WAIT_MS) return;   /* (the boot's card check:
                                          * the save slots still being read - START would find no save) */
     if (settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED && ps2_settings.renderer_gpu && gpu_ai_level_ready && waited < AI_WAIT_MS) {
         uint32_t fr = 0;                 /* (Reimagined: the title's images first - evaluated by a frame after the load) */

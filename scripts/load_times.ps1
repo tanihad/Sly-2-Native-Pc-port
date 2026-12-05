@@ -70,6 +70,11 @@ function Wait-Load([string]$wid, [int]$from) {
     if ($b -lt 0) { return $a }
     return $b
 }
+# (the title's START: if it started nothing within 10 s - seen in unlocked runs on a saturated machine - once more)
+$again = 0
+if ((Wait-Log 'title screen up' 0 120) -ge 0 -and (Wait-Log 'from 165FE4' 0 10) -lt 0 -and -not $p.HasExited) {
+    Add-Content -Path (Join-Path $d 'input.txt') -Value '+0:start:10' -Encoding ascii; $again = 1
+}
 if ($Retry) {                                     # (title -> the job (direct) -> Job Failed -> X: the retry)
     $pos = Wait-Load '[1-9]\d*' 0
     if ($pos -lt 0) { $NoTravel = $true; $k = 99 }
@@ -143,6 +148,7 @@ foreach ($x in ($ev | Where-Object { $_.t -ge 0 } | Sort-Object t)) {
     }
 }
 $ev | Where-Object { $_.e -match '^intro:' } | ForEach-Object { "  $($_.e)" }
+if ($again) { "  (the title's first START started nothing: pressed again)" }
 $lines | Where-Object { $_ -match '\[ps2\] crash|device lost|\[warp\] (task|travel)|\[poke\]' } | Select-Object -First 8 | ForEach-Object { "  $_" }
 if ($KeepLog) { Copy-Item $log (Join-Path $wt "build\loadtimes\$Tag.log") -Force }
 Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
