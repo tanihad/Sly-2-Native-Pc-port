@@ -164,6 +164,21 @@ static void test_table(void) {
     settings_defaults(&s);
     int n = settings_parse("[controls]\nkey_cross = Space\nvibration = off\n[audio]\nmaster = 40\nmusic = 300\n", &s, count_warn, NULL);
     CHECK(n == 1 && warns == 1 && s.vol_master == 40 && s.vol_music == 100, "[controls] ignored, bad volume reported (%d)", n);
+    /* (hdr) [display] hdr on by default (used only while Windows' HDR is on), white / peak auto, nits otherwise */
+    settings_defaults(&s);
+    CHECK(s.hdr == 1 && s.hdr_paper == 0 && s.hdr_peak == 0, "hdr defaults: on, auto, auto");
+    warns = 0;
+    n = settings_parse("[display]\nhdr = off\nhdr_paper_white = 250\nhdr_peak = 1000\n", &s, count_warn, NULL);
+    CHECK(n == 0 && !s.hdr && s.hdr_paper == 250 && s.hdr_peak == 1000, "hdr keys read (%d)", n);
+    n = settings_parse("[display]\nhdr = on\nhdr_paper_white = auto\nhdr_peak = 50\n", &s, count_warn, NULL);
+    CHECK(n == 1 && s.hdr && s.hdr_paper == 0 && s.hdr_peak == 1000, "hdr: auto read, a peak below 300 refused (%d)", n);
+    {
+        static char tmpl[16384];
+        settings_defaults(&s);
+        settings_format(&s, tmpl, sizeof tmpl);
+        CHECK(strstr(tmpl, "\nhdr = on\n") && strstr(tmpl, "\nhdr_paper_white = auto\n") && strstr(tmpl, "\nhdr_peak = auto\n"),
+              "the template has the hdr keys");
+    }
 }
 
 static void test_presets(void) {

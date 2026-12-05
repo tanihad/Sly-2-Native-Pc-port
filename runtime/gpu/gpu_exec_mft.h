@@ -141,8 +141,13 @@ static void mft_target_free(int id) { if (id > 0 && id <= MAX_TARGETS) mft_surf_
 static void vf_release(void);            /* (r8-perf) */
 static void lm_release(void);
 static void light_release(void);    /* (light) gpu_light.h */
+static void hm_release(void);            /* (hdr) gpu_hdr_mft.h */
+static void hm_plan(const gpu_front_frame_data* fd, int phase0);
+static void hd_release(void);       /* (hudhd) */
 static void mft_release(void) {
     light_release();
+    hm_release();
+    hd_release();
     vf_release();
     lm_release();
     for (int i = 0; i <= MAX_TARGETS; i++) mft_surf_free(&MT[i]);
@@ -209,6 +214,11 @@ static int mft_surf(int id) {
     if (m->ms && m->w == w && m->h == h && m->n == M.n && m->pw == pw && m->ph == ph && m->depth == t->depth &&
         m->sx == M.rsx && m->sy == M.rsy && m->psx == M.osx && m->psy == M.osy)
         return 1;
+    if (hudhd_log_on()) {       /* (hudhd, diagnostics) */
+        static int nlog;
+        if (nlog++ < 40) gpu_log("hudhd: twin %d recreated: %dx%d (was %dx%d) pic %dx%d (was %dx%d) n %d (was %d) truth %d", id, w, h,
+                                 m->w, m->h, pw, ph, m->pw, m->ph, M.n, m->n, m->truth);
+    }
     if (m->ms && m->truth != MT_GRID) mft_materialize(id);
     unbind_all();
     mft_surf_free(m);
@@ -482,6 +492,12 @@ static int mft_materialize_r(int id, const int* nr) {
     xtarget* t = tgt((uint32_t)id);
     if (!m->ms || m->truth == MT_GRID) return 1;
     if (!t) { m->truth = MT_GRID; return 0; }
+    if (hudhd_log_on()) {       /* (hudhd, diagnostics) */
+        static int nlog;
+        if (nlog++ < 60 && X.fd)
+            gpu_log("hudhd: v%u target %d (truth %d) to the grid%s at op @%u kind %u", X.fd->vblank, id, m->truth, nr ? " (rect)" : "",
+                    X.curpos, X.curpos + sizeof(gpu_fop) <= X.fd->cmd_bytes ? ((const gpu_fop*)(X.fd->cmd + X.curpos))->op : 999u);
+    }
     int pc = PR.cur;
     int nx0 = nr ? nr[0] : 0, ny0 = nr ? nr[1] : 0, nx1 = nr ? nr[2] : t->w / t->kx, ny1 = nr ? nr[3] : t->h / t->ky;
     float r[4] = { (float)(nx0 * t->kx), (float)(ny0 * t->ky), (float)(nx1 * t->kx), (float)(ny1 * t->ky) };
@@ -1273,6 +1289,65 @@ static int mft_plan_ops(const gpu_front_frame_data* fd) {
             fprintf(pl, " | draws A %d B %d r2 A %d B %d marks %d shp %d bytes %u\n", cnt[0], cnt[1], r2n[0], r2n[1], mk, M.nshp, (unsigned)fd->cmd_bytes);
         }
     }
+    {   /* (hdr, diagnostics) PS2_HDR_OPLOG=<vblank>:<n>: n modern frames' op order from that VBlank on - R r2, M 2D mark, P post
+         * pass (a sprite textured from a target), D other display draw, C clear, X present; | = a phase change */
+        static int init, left;
+        static unsigned from;
+        if (!init) { init = 1; const char* e = getenv("PS2_HDR_OPLOG"); if (!e || sscanf(e, "%u:%d", &from, &left) != 2) left = 0; }
+        if (left > 0 && fd->vblank >= from) {
+            left--;
+            char s[1024];
+            int o = 0, ip = 0;
+            char lastc = 0;
+            int run = 0;
+            for (size_t p = 0; p + sizeof(gpu_fop) <= fd->cmd_bytes && o < 980;) {
+                const gpu_fop* q = (const gpu_fop*)(fd->cmd + p);
+                if (!q->size) break;
+                int phc = 0;
+                while (ip < M.nph && p >= M.ph_pos[ip]) { phc = 1; ip++; }
+                char c = 0;
+                if (q->op == GPU_FOP_R2) c = 'R';
+                else if (q->op == GPU_FOP_MARK) c = 'M';
+                else if (q->op == GPU_FOP_PRESENT) c = 'X';
+                else if (q->op == GPU_FOP_CLEAR && mft_disp(((const gpu_fop_clear*)q)->target)) c = 'C';
+                else if (q->op == GPU_FOP_DRAW) {
+                    const gpu_fop_draw* d = (const gpu_fop_draw*)q;
+                    if (mft_disp(d->ct) || (d->zt && mft_disp(d->zt))) c = mft_post_cand(d) ? 'P' : 'D';
+                }
+                if (c && (c != lastc || phc)) {
+                    if (run > 1) o += snprintf(s + o, sizeof s - (size_t)o, "%d", run);
+                    if (phc) s[o++] = '|';
+                    s[o++] = c;
+                    s[o] = 0;
+                    lastc = c;
+                    run = 1;
+                } else if (c) run++;
+                else if (phc) { s[o++] = '|'; s[o] = 0; lastc = 0; }
+                p += q->size;
+            }
+            if (run > 1) o += snprintf(s + o, sizeof s - (size_t)o, "%d", run);
+            gpu_log("hdr-oplog: v%u cont %d ph0 %d: %s", fd->vblank, cont, phase0, s);
+            if (getenv("PS2_HDR_OPLOG_B")) {   /* (PS2_HDR_OPLOG_B=1: the phase-B draws in detail) */
+                int ph = phase0;
+                ip = 0;
+                for (size_t p = 0; p + sizeof(gpu_fop) <= fd->cmd_bytes;) {
+                    const gpu_fop* q = (const gpu_fop*)(fd->cmd + p);
+                    if (!q->size) break;
+                    while (ip < M.nph && p >= M.ph_pos[ip]) ph = M.ph_val[ip++];
+                    if (ph && q->op == GPU_FOP_DRAW) {
+                        const gpu_fop_draw* d = (const gpu_fop_draw*)q;
+                        char sg[200];
+                        prof_op_sig(fd, (uint32_t)p, PR_OTHER, sg, sizeof sg);
+                        gpu_log("hdr-oplog:   B @%u ct %u zt %u tex %u post %d tier %u cls %u feat %X n %u bb %d,%d-%d,%d %s", (unsigned)p,
+                                d->ct, d->zt, d->tex, mft_post_cand(d), d->tier, d->cls, d->feat, d->count, d->bbox[0], d->bbox[1],
+                                d->bbox[2], d->bbox[3], sg);
+                    }
+                    p += q->size;
+                }
+            }
+        }
+    }
+    hm_plan(fd, phase0);                 /* (hdr) the HUD's segments (only while HDR is presented) */
     M.on = 1;
     M.phase = phase0;
     M.last_r2 = has_r2 ? 1 : nd ? 0 : M.last_r2;   /* (a PRESENT-only VBlank does not end gameplay: the rest of a game
@@ -1494,6 +1569,7 @@ static void vf_end(mtarget* c, mtarget* z, const char* what) {
 }
 
 #include "gpu_light.h"               /* (light) Enhanced lighting: the post pass at the resolve point */
+#include "gpu_hdr_mft.h"             /* (hdr) the HUD mask for HDR output */
 
 static void mft_r2_seg(const gpu_front_frame_data* fd, const gpu_fop_r2* o, int opt);
 static void mft_r2(const gpu_front_frame_data* fd, const gpu_fop_r2* o) {
@@ -1506,6 +1582,7 @@ static void mft_r2(const gpu_front_frame_data* fd, const gpu_fop_r2* o) {
     if (vf) vf_end(&MT[o->ct], &MT[o->zt], "R2 plan");
     if (M.mv_on && M.nr2 < 256) M.r2op[M.nr2++] = (const uint8_t*)o - fd->cmd;   /* (the motion-vector pass draws it again) */
     light_note(fd, o);                   /* (light) */
+    hm_note((int)o->ct);                 /* (hdr) */
 }
 
 static int mft_et_w;                     /* (tex) the segment's surface width (PS2_TEX_SPLIT) */
@@ -1951,6 +2028,165 @@ static int mft_shadow(const gpu_front_frame_data* fd, const mft_shp* q, uint32_t
     return 1;
 }
 
+/* (hudhd) the 2D layer's edges anti-aliased at the output resolution. Phase B draws the game's HUD / menus / text at one
+ * sample per output pixel: vector shapes and the font come out with stair-stepped edges at 1440p (the PS2's TV hid them).
+ * At a frame's first HUD draw of phase B the target's picture (the resolved 3D, lit) is copied (one slot per display
+ * target: the game draws one buffer while the other is shown); at the PRESENT of that target a pass (mft.hlsl
+ * ps_mft_hudaa) runs FXAA where the 2D added an edge - the local contrast of the picture rose above the 3D's at that
+ * place - and the presenter shows that picture (the target keeps its own: the game may read it). Pixels the 2D left alone
+ * and fades over the whole screen (no new edge) are copied unchanged. A slot is dropped when its target is drawn in
+ * phase A again or a post pass (motion blur) changes it after the copy. Off with the HD rules (PS2_HUDHD=0, look = retro)
+ * or alone with PS2_HUDHD_AA=0. */
+#define HD_SLOTS 2
+static struct {
+    ID3D11Texture2D *bg[HD_SLOTS], *out;
+    ID3D11ShaderResourceView *bg_srv[HD_SLOTS], *out_srv;
+    ID3D11RenderTargetView* out_rtv;
+    int w, h;
+    int id[HD_SLOTS];                    /* the target whose 3D picture the slot holds (0: free) */
+    int valid[HD_SLOTS];                 /* 1: the target's picture is that 3D + 2D since */
+    int next;                            /* the slot the next new target takes */
+    uint64_t frames, copies;             /* (statistics) */
+} HD;
+
+static int hd_aa_on(void) {
+    static int env = -2;
+    if (env == -2) { const char* e = getenv("PS2_HUDHD_AA"); env = e && *e ? *e != '0' : -1; }
+    return hudhd_on() && env != 0;
+}
+
+static void hd_release(void) {
+    for (int i = 0; i < HD_SLOTS; i++) { GPU_RELEASE(HD.bg_srv[i]); GPU_RELEASE(HD.bg[i]); HD.id[i] = HD.valid[i] = 0; }
+    GPU_RELEASE(HD.out_srv); GPU_RELEASE(HD.out_rtv); GPU_RELEASE(HD.out);
+    HD.w = HD.h = 0;
+}
+
+static int hd_surf(int w, int h) {
+    if (HD.out && HD.w == w && HD.h == h) return 1;
+    hd_release();
+    UINT bind = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;   /* (the pictures' own
+                                                                                                      description: CopyResource) */
+    int ok = 1;
+    for (int i = 0; i < HD_SLOTS; i++) {
+        HD.bg[i] = mtex(w, h, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, bind);
+        HD.bg_srv[i] = HD.bg[i] ? msrv(HD.bg[i], 0, DXGI_FORMAT_R8G8B8A8_UNORM) : NULL;
+        ok &= HD.bg_srv[i] != NULL;
+    }
+    HD.out = mtex(w, h, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, bind);
+    HD.out_srv = HD.out ? msrv(HD.out, 0, DXGI_FORMAT_R8G8B8A8_UNORM) : NULL;
+    HD.out_rtv = HD.out ? mrtv(HD.out, 0) : NULL;
+    if (!ok || !HD.out_srv || !HD.out_rtv) { hd_release(); return 0; }
+    HD.w = w; HD.h = h;
+    return 1;
+}
+
+static int hd_slot_of(int id) { for (int i = 0; i < HD_SLOTS; i++) if (HD.id[i] == id) return i; return -1; }
+
+/* (phase A) target ct is drawn anew: its slot no longer describes it */
+static void hd_note_a(int ct) {
+    int s = ct ? hd_slot_of(ct) : -1;
+    if (s >= 0) HD.valid[s] = 0;
+}
+
+/* before a phase-B draw: the first HUD draw on a display target copies its picture (the 3D under the 2D) */
+static void hd_note_draw(const gpu_fop_draw* d) {
+    if (!d->ct || !mft_disp(d->ct)) return;
+    if (!M.phase) { hd_note_a(d->ct); return; }
+    int s = hd_slot_of(d->ct);
+    if (s >= 0 && HD.valid[s] == 1) {    /* (copied for this frame already: a post pass after it spoils the comparison) */
+        if (mft_post_cand(d)) HD.valid[s] = 2;
+        return;
+    }
+    if (s >= 0 && HD.valid[s] == 2) return;
+    if (!(d->feat & GPU_DF_HUD) || !hd_aa_on()) return;
+    mtarget* m = &MT[d->ct];
+    if (m->depth || !mft_need(d->ct, MT_PIC) || !m->pic || !hd_surf(m->pw, m->ph)) return;
+    if (s < 0) { s = HD.next; HD.next = (HD.next + 1) % HD_SLOTS; HD.id[s] = d->ct; }
+    unbind_all();
+    M.bound = 0;
+    ID3D11DeviceContext_CopyResource(gpu_rt.ctx, (ID3D11Resource*)HD.bg[s], (ID3D11Resource*)m->pic);
+    gpu_rt.n_copies++;
+    HD.valid[s] = 1;
+    HD.copies++;
+}
+
+/* at the PRESENT of target id's picture (w x h): the anti-aliased picture, or NULL */
+static ID3D11Texture2D* hd_aa(int id, int w, int h) {
+    int s = hd_slot_of(id);
+    if (s < 0 || HD.valid[s] != 1 || !hd_aa_on() || HD.w < w || HD.h < h) return NULL;
+    mtarget* m = &MT[id];
+    if (m->pw != HD.w || m->ph != HD.h) return NULL;
+    int pc = PR.cur;
+    prof_mark(PR_MFT_RES);
+    unbind_all();
+    mft_bind_raw(HD.out_rtv, NULL);
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 15, 1, &HD.bg_srv[s]);   /* (mft.hlsl m_hdbg, m_tex) */
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 18, 1, &m->psrv);
+    ID3D11SamplerState* smp = mft_sampler();
+    ID3D11DeviceContext_PSSetSamplers(gpu_rt.ctx, 0, 1, &smp);
+    mft_src(1.0f, 1.0f, 0.0f, 0.0f, m->pw, m->ph);
+    set_depth(X.ds_off);
+    set_blend(blend_state(BL_OFF, 15));
+    float r[4] = { 0.0f, 0.0f, (float)w, (float)h };
+    mft_quad(r, GPU_SH_ps_mft_hudaa);
+    ID3D11ShaderResourceView* none = NULL;
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 15, 1, &none);
+    ID3D11DeviceContext_PSSetShaderResources(gpu_rt.ctx, 18, 1, &none);
+    unbind_all();
+    M.bound = 0;
+    prof_mark(pc);
+    HD.frames++;
+    return HD.out;
+}
+/* (hudhd, diagnostics) PS2_HUDHD_SHOT=<dir>:<from>:<n>:<every>: modern frames' pictures (output resolution, before the
+ * presenter) of VBlanks from, from + every, ... (n of them) as <dir>/mft_<vblank>.png; blocking read-backs */
+void debug_write_png(const char* path, const uint32_t* bgrx, int w, int h, int stride);   /* debug.c (not weak: a weak
+                                         reference resolved to NULL in this link - PS2_PRESENT_DUMP writes nothing either) */
+static void hudhd_shot(ID3D11Texture2D* tex, int w, int h, uint32_t vb) {
+    static int init, n, every = 1, done;
+    static unsigned from;
+    static char dir[400];
+    if (!init) {
+        init = 1;
+        const char* e = getenv("PS2_HUDHD_SHOT");
+        if (e) {                         /* (<dir> may hold a drive colon: the numbers are the last three fields) */
+            const char* c2 = e + strlen(e); int k = 0;
+            while (c2 > e && k < 3) { c2--; if (*c2 == ':') k++; }
+            if (k == 3 && sscanf(c2 + 1, "%u:%d:%d", &from, &n, &every) == 3 && c2 - e < (int)sizeof dir) {
+                memcpy(dir, e, (size_t)(c2 - e)); dir[c2 - e] = 0;
+            } else n = 0;
+        }
+        if (every < 1) every = 1;
+        if (e) gpu_log("hudhd: shots of modern frames from v%u, %d every %d, into %s", from, n, every, dir);
+    }
+    if (done >= n || vb < from) return;
+    from = vb + (unsigned)every;         /* (the first modern frame at or after each target: VBlanks can be skipped) */
+    D3D11_TEXTURE2D_DESC td;
+    ID3D11Texture2D_GetDesc(tex, &td);
+    td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1; td.SampleDesc.Count = 1; td.SampleDesc.Quality = 0;
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
+    ID3D11Texture2D* st = NULL;
+    if (FAILED(ID3D11Device_CreateTexture2D(gpu_rt.dev, &td, NULL, &st)) || !st) { gpu_log("hudhd: shot v%u: no staging texture", vb); return; }
+    D3D11_BOX box = { 0, 0, 0, (UINT)w, (UINT)h, 1 };
+    ID3D11DeviceContext_CopySubresourceRegion(gpu_rt.ctx, (ID3D11Resource*)st, 0, 0, 0, 0, (ID3D11Resource*)tex, 0, &box);
+    D3D11_MAPPED_SUBRESOURCE mp;
+    uint32_t* px = malloc((size_t)w * h * 4);
+    if (px && SUCCEEDED(ID3D11DeviceContext_Map(gpu_rt.ctx, (ID3D11Resource*)st, 0, D3D11_MAP_READ, 0, &mp))) {
+        for (int y = 0; y < h; y++) {
+            const uint32_t* s = (const uint32_t*)((const uint8_t*)mp.pData + (size_t)y * mp.RowPitch);
+            for (int x = 0; x < w; x++) { uint32_t v = s[x]; px[(size_t)y * w + x] = (v & 0x0000FF00u) | (v & 0xFF) << 16 | (v >> 16 & 0xFF); }
+        }
+        ID3D11DeviceContext_Unmap(gpu_rt.ctx, (ID3D11Resource*)st, 0);
+        char path[600];
+        snprintf(path, sizeof path, "%s/mft_%06u.png", dir, vb);
+        debug_write_png(path, px, w, h, w);
+        gpu_log("hudhd: %s", path);
+        done++;
+    }
+    free(px);
+    GPU_RELEASE(st);
+}
+
 /* the PRESENT of an MFT frame: the displayed target's picture */
 static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o) {
     const gpu_display_info* di = (const gpu_display_info*)(fd->data + o->di_off);
@@ -1963,7 +2199,17 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     int circ, x0, y0, lw, lh;
     int id = gpu_present_mft_layout(&in, &circ, &x0, &y0, &lw, &lh) ? o->src[circ] : 0;
     if (!id || !MT[id].ms || MT[id].truth == MT_GRID) {   /* (a picture of the grid, e.g. the first modern frame's) */
-        mft_materialize_all();
+        if ((di->rb || fd->vblank % 120 == 0) && hudhd_log_on())
+            gpu_log("hudhd: v%u MFT frame shows the grid (id %d src %u/%u ms %d truth %d)", fd->vblank, id, o->src[0], o->src[1],
+                    id ? MT[id].ms != NULL : -1, id ? MT[id].truth : -1);
+        /* (hudhd) only the displayed targets go back to the grid: materializing every twin here also sent the target this
+         * frame drew (the back buffer, shown at the next VBlank) to the grid, so the next PRESENT fell back again - every
+         * modern frame was then shown from the grid (its HUD drawn at the output resolution, then shrunk to the integer
+         * grid and enlarged again by the presenter). PS2_HUDHD_PRESENT=0: the old way */
+        static int old = -1;
+        if (old < 0) { const char* e = getenv("PS2_HUDHD_PRESENT"); old = e && *e == '0'; }
+        if (old || !hudhd_on()) mft_materialize_all();
+        else for (int i = 0; i < 2; i++) if (o->src[i] && o->src[i] <= MAX_TARGETS) mft_materialize(o->src[i]);
         exec_present(fd, o);
         return;
     }
@@ -1975,7 +2221,12 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     mtarget* m = &MT[id];
     if (M.mv_view) mft_mv_view(id);
     int w = M.ow < m->pw ? M.ow : m->pw, h = M.oh < m->ph ? M.oh : m->ph;
-    gpu_present_mft_picture(m->pic, w, h, (uint32_t)di->priv[15]);
+    if (HM.on || HM.nseg) { hm_present(id); unbind_all(); M.bound = 0; }   /* (hdr) the displayed picture's HUD mask */
+    ID3D11Texture2D* aa = hd_aa(id, w, h);   /* (hudhd) the 2D's edges anti-aliased */
+    if (fd->vblank % 120 == 0 && hudhd_log_on()) gpu_log("hudhd: v%u MFT picture %dx%d of target %d shown%s", fd->vblank, w, h, id, aa ? " (2D anti-aliased)" : "");
+    gpu_present_mft_picture(aa ? aa : m->pic, w, h, (uint32_t)di->priv[15]);
+    hudhd_shot(aa ? aa : m->pic, w, h, fd->vblank);
+    if (di->rb && hudhd_log_on()) gpu_log("hudhd: v%u MFT picture %dx%d read back", fd->vblank, w, h);
     if (di->rb) gpu_present_readback((gpu_readback*)di->rb);
     gpu_rt.cur_vblank_ms = di->vblank_ms;
     gpu_rt.cur_behind = atomic_load(&inflight) > 1 + gpu_present_pace_frames();
@@ -2205,6 +2456,7 @@ static int mft_op(const gpu_front_frame_data* fd, size_t pos, uint32_t slot, siz
                                                                     Enhanced lighting pass before the HUD) */
         M.phase = np;
     }
+    if (HM.nseg) hm_op(pos);             /* (hdr) the HUD's snapshot / mask points */
     switch (h->op) {
     case GPU_FOP_CLEAR: {
         const gpu_fop_clear* o = (const gpu_fop_clear*)h;
@@ -2277,6 +2529,7 @@ static int mft_op(const gpu_front_frame_data* fd, size_t pos, uint32_t slot, siz
         int disp = mft_disp(d->ct) || (d->zt && mft_disp(d->zt)) || (d->tex && mft_disp(d->tex));
         if (!disp) return 0;
         *slots = draw_slots(d, 1);
+        hd_note_draw(d);                 /* (hudhd) the 3D under the 2D, for the 2D's edge anti-aliasing */
         if (PR.on > 0) {
             int zo = d->zt && (d->depth >> 1) != 0;
             prof_mark(d->cls == GPU_PC_TRI ? ((d->feat & GPU_DF_PART) ? PR_PART : zo ? PR_FF_FAST_Z : PR_FF_FAST)
@@ -2321,6 +2574,7 @@ static int mft_op(const gpu_front_frame_data* fd, size_t pos, uint32_t slot, siz
         return 1;
     }
     case GPU_FOP_R2:
+        hd_note_a(((const gpu_fop_r2*)h)->ct);   /* (hudhd) */
         if (!r8s_skip(R8S_R2)) mft_r2(fd, (const gpu_fop_r2*)h);
         return 1;
     case GPU_FOP_MARK:
@@ -2357,6 +2611,8 @@ static int mft_frame_begin(const gpu_front_frame_data* fd) {
         M.frames++;
         lm_plan(fd);                     /* (r8-perf) */
     } else {
+        for (int i = 0; i < HD_SLOTS; i++) HD.valid[i] = 0;   /* (hudhd: the grid draws the targets now) */
+        if (fd->vblank % 30 == 0 && hudhd_log_on()) gpu_log("hudhd: v%u grid frame (%s)", fd->vblank, mw_names[M.why_last]);
         if (!M.grid_run) { M.grid_v0 = fd->vblank; M.grid_why0 = M.why_last; }
         if (M.why_last == MW_OFF) M.grid_off = 1;
         M.grid_run++;
@@ -2377,6 +2633,8 @@ static int mft_frame_begin(const gpu_front_frame_data* fd) {
                  (unsigned long long)M.draws, (unsigned long long)M.svols, (int)ceilf(M.gw * M.rsx), (int)ceilf(M.gh * M.rsy),
                  M.ow, M.oh, M.n);
         gpu_log("%s", line);
+        gpu_log("mft: 2D edge anti-aliasing (hudhd) in %llu frames (%llu pictures copied)", (unsigned long long)HD.frames,
+                (unsigned long long)HD.copies);
         gpu_log("mft: triangle draws %llu: decoded textures %llu, untextured %llu, LOD %llu, slow records %llu",
                 (unsigned long long)M.tri_n[0], (unsigned long long)M.tri_n[1], (unsigned long long)M.tri_n[2],
                 (unsigned long long)M.tri_n[3], (unsigned long long)M.tri_n[4]);

@@ -69,6 +69,10 @@ int  gpu_present_mft_layout(const gpu_compose_in* in, int* circuit, int* x0, int
 int  gpu_present_output_rect(int aw, int ah, int* w, int* h);
 /* the picture to present: rect (0, 0, w, h) of tex (R8G8B8A8_TYPELESS family), copied into the presenter's picture */
 void gpu_present_mft_picture(ID3D11Texture2D* tex, int w, int h, uint32_t vblank);
+/* (hdr, gpu_hdr.h) modern frames build HUD masks now (HDR is presented, the expansion on); the mask (R8, the picture's
+ * coordinates: 1 = drawn by the HUD) of the picture gpu_present_mft_picture copies next (NULL: none) */
+int  gpu_present_hdr_scene(void);
+void gpu_present_hdr_mask(ID3D11ShaderResourceView* mask);
 /* present the last composed picture, fitted to w:h, resampled with scaler (GPU_SCALER_*, M7) */
 void gpu_present_show(int aspect_w, int aspect_h, int scaler);
 void gpu_present_readback(gpu_readback* rb);          /* read back the last composed picture */

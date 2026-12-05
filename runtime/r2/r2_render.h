@@ -56,6 +56,11 @@ typedef struct {
     /* (shadows) shadow_sel 3: the lit entries only (a light block: the game lights them in the VU - characters, lit props),
      * drawn from the camera into the game-lit mask (gpu_reim.h); shadow_h: the target's height (0: shadow_size, square) */
     int shadow_h;
+    /* (charshadow) with shadow_sel 0 / 1 / 2: 0 lit and unlit entries; 1 the unlit only (no light block: props, trees,
+     * posts); 2 the lit only (characters, lit props). gpu_reim.h draws the per-frame map in two parts - what may shadow a
+     * character, a copy of that, then the characters themselves - so a character never shadows itself */
+    int shadow_lit;
+    /* (water) shadow_sel 4: the water layers only (r2.h R2_MF_WATER), from the camera into the water mask (gpu_water.h) */
 } r2_exec_in;
 enum { R2X_BATCH = 1, R2X_STATE = 2 };
 

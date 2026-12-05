@@ -435,7 +435,8 @@ static void script_resolve(uint32_t now) {
  * frames one graphics change as the Options menu's Apply makes it (settings_change on this thread, not written to
  * sly2.ini), the actions taken in turn: l = Look Faithful <-> Reimagined, r = Look Retro <-> Reimagined, q = Quality
  * (Low, Medium, High, Ultra in turn; Look stays), s = render scale 100 % <-> 75 % (the modern frame's targets resized),
- * m = MSAA 8x <-> 4x. Each change is logged ("[window] stress <k>: ..."): the gate counts them. */
+ * m = MSAA 8x <-> 4x, (hdr) h = HDR on <-> off ([display] hdr; presented only with Windows HDR or PS2_HDR_HEADLESS). Each
+ * change is logged ("[window] stress <k>: ..."): the gate counts them. */
 static void gfx_stress_tick(uint32_t now) {
     static int n = -1, nact;
     static uint32_t from, k;
@@ -449,7 +450,7 @@ static void gfx_stress_tick(uint32_t now) {
         int v = 0;
         if (sscanf(e, "%d,%15[a-z],%u", &v, a, &f) < 1 || v < 1) return;
         n = v; from = f;
-        for (const char* p = a; *p && nact < 15; p++) if (strchr("lrqsm", *p)) act[nact++] = *p;
+        for (const char* p = a; *p && nact < 15; p++) if (strchr("lrqsmh", *p)) act[nact++] = *p;
         if (!nact) act[nact++] = 'l';
         wlog("stress: a graphics change every %d pad frames from %u (%s)", n, from, act);
     }
@@ -473,6 +474,10 @@ static void gfx_stress_tick(uint32_t now) {
         int to = s->render_scale == 100 ? 75 : 100;
         settings_change_key("graphics", "render_scale", to, 0);
         snprintf(what, sizeof what, "render scale %d%%", to);
+    } else if (c == 'h') {               /* (hdr) */
+        int to = !s->hdr;
+        settings_change_key("display", "hdr", to, 0);
+        snprintf(what, sizeof what, "hdr %s", to ? "on" : "off");
     } else {
         int to = s->msaa == SETTINGS_MSAA_8X ? SETTINGS_MSAA_4X : SETTINGS_MSAA_8X;
         settings_change_key("graphics", "msaa", to, 0);

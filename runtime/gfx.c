@@ -21,7 +21,9 @@ extern void gpu_tex_config(int on) __attribute__((weak));     /* (tex) gpu_tex.h
 extern void gpu_look_config(int reimagined) __attribute__((weak));   /* (reimagine) gpu_light.h: Look = Reimagined */
 extern void gpu_tex_look(int reimagined) __attribute__((weak));   /* (ai) gpu_tex.h: Reimagined textures */
 extern void gpu_reim_lights_config(int level) __attribute__((weak));   /* (local lights) gpu_reim.h: 0 off .. 3 */
+extern void gpu_hudhd_config(int on) __attribute__((weak));   /* (hudhd) gpu_exec.c: the 2D layer at the output resolution */
 extern void gpu_hw_pacing_changed(int pacing) __attribute__((weak));
+extern void gpu_hdr_config(int on, int paper_nits, int peak_nits) __attribute__((weak));   /* (hdr) gpu_hdr.h */
 void (*gfx_output_size)(int* w, int* h);  /* set by window.c (window_client_size) */
 
 volatile int ps2_motion_blur_off;
@@ -142,12 +144,16 @@ void gfx_apply(void) {
         if (gpu_tex_config) gpu_tex_config(ps2_settings.textures_enhanced);       /* (tex: modern frames only) */
         if (gpu_look_config) gpu_look_config(settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED);   /* (reimagine) */
         if (gpu_tex_look) gpu_tex_look(settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED);   /* (ai) */
+        /* (hudhd) the HUD / menus / title drawn at the output's resolution in Faithful and Reimagined; Retro keeps the
+         * original look (the 2D at the game's own pixels, scaled like the rest) */
+        if (gpu_hudhd_config) gpu_hudhd_config(settings_look(&ps2_settings) != SETTINGS_LOOK_RETRO);
         if (gpu_reim_lights_config) {    /* (local lights) by the Quality: Low none, Medium fewer, High, Ultra the most */
             int p = ps2_settings.preset;
             gpu_reim_lights_config(p == SETTINGS_PRESET_LOW ? 0 : p == SETTINGS_PRESET_MEDIUM ? 1 : p == SETTINGS_PRESET_ULTRA ? 3 : 2);
         }
     }
     gfx_apply_pacing();
+    if (gpu_hdr_config) gpu_hdr_config(ps2_settings.hdr, ps2_settings.hdr_paper, ps2_settings.hdr_peak);   /* (hdr) live */
     if (scale != logged_scale || bits != logged_bits || off != logged_blur || is_auto != logged_auto ||
         ps2_settings.preset != logged_preset) {
         logged_auto = is_auto;

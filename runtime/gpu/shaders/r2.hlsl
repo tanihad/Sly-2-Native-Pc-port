@@ -534,6 +534,47 @@ void r2_ps_shadow_at(R2SA i) {
 }
 #endif
 
+#ifndef R2_WATER
+#define R2_WATER 0
+#endif
+#if R2_SHADOW && R2_WATER
+// (water) Look = Reimagined: the frame's water layers (runtime/r2/r2_mesh.c R2_MF_WATER: translucent sub-batches drawn blended
+// without a Z write - the picture's depth there is what lies under the water) again from the camera, depth only, into the
+// water mask (runtime/gpu/gpu_water.h): the nearest water surface's 1 / view depth, where it faces up or down (flat water;
+// waterfalls, glass and other upright translucent faces are left out). Every triangle of the batch, inside the guard band
+// or not (the GPU clips).
+struct R2W {
+    float4 pos : SV_Position;
+    float3 wp : WORLDPOS;                // world position
+};
+R2W r2_vs_water(R2V i) {
+    uint db = i.did * 32u;
+    uint4 dr = fdata.Load4(db);
+    R2Seg sg = r2_seg(fdata.Load(db + 28u));
+    bool skip = false;
+    if (dr.z != 0xFFFFFFFFu) {
+        uint rel = i.batch - (dr.y >> 8);
+        skip = ((fdata.Load((dr.z + (rel >> 5)) * 4u) >> (rel & 31u)) & 1u) == 0u;
+    }
+    uint mat = r2_mtab.Load((dr.w & 0xFFFFFu) * 16u) + i.batch * 3u;   // (pass A's material record: the layer's flag)
+    if ((r2_mats.Load(mat * 64u + 40u) & (1u << 24)) == 0u) skip = true;
+    uint eb = sg.off.y + dr.x * 144u;
+    float4 m[4] = { asfloat(fdata.Load4(eb)), asfloat(fdata.Load4(eb + 16u)), asfloat(fdata.Load4(eb + 32u)),
+                    asfloat(fdata.Load4(eb + 48u)) };
+    float4 clip = m[0] * i.pos.x + m[1] * i.pos.y + m[2] * i.pos.z + m[3];
+    float4 h = clip.x * sh_ipv[0] + clip.y * sh_ipv[1] + clip.z * sh_ipv[2] + clip.w * sh_ipv[3];
+    R2W r;
+    r.wp = h.xyz / h.w;
+    r.pos = r.wp.x * sh_lm[0] + r.wp.y * sh_lm[1] + r.wp.z * sh_lm[2] + sh_lm[3];
+    if (skip) r.pos = float4(2.0, 2.0, 0.5, 1.0);   // (another batch: rejected)
+    return r;
+}
+void r2_ps_water(R2W i) {
+    float3 n = cross(ddx(i.wp), ddy(i.wp));
+    if (n.z * n.z < 0.8 * dot(n, n)) discard;     // (more than ~27 degrees from flat)
+}
+#endif
+
 R2C r2_vs_clip(R2V i) {
     R2O o;
     float4 clip, alt;

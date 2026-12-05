@@ -232,6 +232,8 @@ enum {
     MENU_ROW_GFX_ADV, MENU_ROW_CTL_ADV,  /* "Advanced graphics" / "Advanced controls" (sub-pages) */
     MENU_ROW_INVERT,                     /* Controls > Invert camera: Off / Vertical / Horizontal / Both */
     MENU_ROW_TVFX,                       /* Advanced graphics > TV effects: [graphics] filters */
+    /* (hdr) Display > HDR, HDR brightness, HDR peak brightness: [display] hdr, hdr_paper_white, hdr_peak */
+    MENU_ROW_HDR, MENU_ROW_HDR_PAPER, MENU_ROW_HDR_PEAK,
     MENU_ROW_PREPARE,                    /* (prepall) Graphics > Prepare all levels (Reimagined): an action with a status */
     MENU_ROW_BIND0 = 100,                /* binding rows: MENU_ROW_BIND0 + action */
     MENU_ROW_BIND_RESET = 99,

@@ -248,6 +248,7 @@ ps_mft_zfill        mft.hlsl            ps_mft_zfill      ps_5_0    PRIM=9
 ps_mft_copy         mft.hlsl            ps_mft_copy       ps_5_0    PRIM=9
 ps_mft_upscale      mft.hlsl            ps_mft_upscale    ps_5_0    PRIM=9
 ps_mft_mvview       mft.hlsl            ps_mft_mvview     ps_5_0    PRIM=9
+ps_mft_hudaa        mft.hlsl            ps_mft_hudaa      ps_5_0    PRIM=9
 ps_mft_zfrom        mft.hlsl            ps_mft_zfrom      ps_5_0    PRIM=9
 ps_mft_zto1         mft.hlsl            ps_mft_zto        ps_5_0    PRIM=9 MS=1
 ps_mft_zto0         mft.hlsl            ps_mft_zto        ps_5_0    PRIM=9 MS=0
@@ -307,6 +308,14 @@ ps_r2m_sh           r2.hlsl             r2_ps_shadow      ps_5_0    R2_MFT=1 R2_
 # (reimagine2) cut-out casters (alpha-tested draws: leaves, fronds): the material's texture alpha
 vs_r2m_sha          r2.hlsl             r2_vs_shadow_at   vs_5_0    R2_MFT=1 R2_SHADOW=1
 ps_r2m_sha          r2.hlsl             r2_ps_shadow_at   ps_5_0    R2_MFT=1 R2_SHADOW=1
+# (water) Look = Reimagined: the water mask (the frame's translucent flat layers again from the camera, gpu_water.h) and the
+# reflections (water.hlsl: screen-space rays at half res, their temporal filter, the full-res blend onto the picture)
+vs_r2m_wm           r2.hlsl             r2_vs_water       vs_5_0    R2_MFT=1 R2_SHADOW=1 R2_WATER=1
+ps_r2m_wm           r2.hlsl             r2_ps_water       ps_5_0    R2_MFT=1 R2_SHADOW=1 R2_WATER=1
+ps_reim_wssr        water.hlsl          ps_reim_wssr      ps_5_0    REIM=1
+ps_reim_wtaa        water.hlsl          ps_reim_wtaa      ps_5_0    REIM=1
+ps_reim_wcomp0      water.hlsl          ps_reim_wcomp     ps_5_0    MS=0 REIM=1
+ps_reim_wcomp1      water.hlsl          ps_reim_wcomp     ps_5_0    MS=1 REIM=1
 # (reimagine) the R2 pipelines' pixel shaders under Reimagined (R2_ENH=2: specular, rim, the per-pixel normal hook)
 ps_r2m_e_r          r2.hlsl             r2_ps             ps_5_0    R2_DUAL=1 R2_ZREC=0 R2_MFT=1 R2_ENH=2
 ps_r2m_nd_e_r       r2.hlsl             r2_ps             ps_5_0    R2_DUAL=1 R2_ZREC=0 R2_MFT=1 R2_NODISCARD=1 R2_ENH=2
@@ -397,3 +406,10 @@ cs_ai_88865h        ai_up.hlsl          cs_conv           cs_5_0    BIN=U5 BOUT=
 cs_ai_88856h        ai_up.hlsl          cs_conv           cs_5_0    BIN=U6 BOUT=U5 AI_HALF_W=1 U3_H=1 U4_H=1 U5_H=1 U6_H=1 BIN_H=1 BOUT_H=1
 cs_ai_88875h        ai_up.hlsl          cs_conv           cs_5_0    BIN=U5 BOUT=U7 AI_HALF_W=1 U3_H=1 U4_H=1 U5_H=1 U6_H=1 BIN_H=1
 cs_bc7              bc7.hlsl            cs_bc7            cs_5_0
+# (hdr) HDR output (gpu_hdr.h, notes/hdr.md): the picture's resample passes in extended gamma, the encode for the swap chain,
+# the HUD mask of modern frames (gpu_exec_mft.h)
+ps_resample_h1      present.hlsl        ps_resample       ps_5_0    HDR=1
+ps_resample_h2      present.hlsl        ps_resample       ps_5_0    HDR=2
+ps_resample_h3      present.hlsl        ps_resample       ps_5_0    HDR=3
+ps_hdr_encode       present.hlsl        ps_hdr_encode     ps_5_0    HDR=2
+ps_hdr_mask         hdr.hlsl            ps_hdr_mask       ps_5_0

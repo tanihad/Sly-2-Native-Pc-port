@@ -54,6 +54,9 @@ hud = edges            ; edges (default): corner HUD widgets at the display's ed
 monitor = 0            ; 0 (default: where the window is) | 1, 2, ...: fullscreen (and the window) on that monitor
 fullscreen_refresh = desktop ; desktop (default) | auto (a multiple of 59.94 Hz while fullscreen) | <Hz>
 frame_rate = 60         ; (pc-fps) 60 (default: the PS2's 59.94) | 120 | 144 | 165 | 200 | <30..1000> | display | unlimited
+hdr = on               ; (hdr) on (default: HDR output while Windows' "Use HDR" is on for the game's display) | off
+hdr_paper_white = auto ; (hdr) auto (Windows' SDR content brightness) | 80..500 nits: white (picture, HUD, menus, movies)
+hdr_peak = auto        ; (hdr) auto (the display's reported peak) | 300..10000 nits: the brightest highlights
 
 [graphics]
 preset = medium        ; (menu) the Quality: low | medium (default) | high | ultra | custom (see "Look and Quality")
@@ -126,6 +129,9 @@ maximized = off
 | display.frame_rate | 60 / 120 / 144 / 165 / 200 / 30..1000 / display / unlimited (default 60) | (pc-fps, live; `PS2_FRAME_RATE`) how many game frames per second (notes/frame-rate.md): 60 = the PS2's 59.94 Hz VBlank timer, exactly as before; above, a frame limiter gives the game a VBlank as soon as it is ready for its next flip, at most that many per second, and the game clock's 1/60 s lower dt clamp is lowered (patch frame_dt_min) - the game runs at real-time speed at any rate. display = the display's measured refresh rate; unlimited = at most 500. Movies and RC chopper flights stay at 59.94. Menu: Display > Frame rate |
 | window.fullscreen | off / on (borderless) / exclusive | **old key** (pc-polish: read and migrated to display.mode). start fullscreen; remembered on close. exclusive (pc-pacing: `pacing_exclusive_fullscreen`, runtime/pacing_menu.c): the window stays a popup over the monitor (DXGI flip model: independent flip, the latency of exclusive fullscreen) and the game owns the display's mode while it is in front: display.fullscreen_refresh = auto unless a rate is set (120 Hz on a 144 / 165 Hz display without variable refresh) |
 | window.x/y/width/height/maximized | integers / on/off | the window's normal placement; remembered on close |
+| display.hdr | on (default) / off | (hdr, live, GPU renderer) HDR output (notes/hdr.md): used only while Windows' "Use HDR" is on for the display the window is on (detected, followed when the window moves or Windows' setting changes); then the swap chain is HDR10 and the game's normal range is shown at hdr_paper_white, the 3D's highlights expanded up to hdr_peak, HUD / menus / movies at the paper white. off, or Windows HDR off: exactly the SDR picture as before. `PS2_HDR=0|1` overrides. Menu: Display > HDR |
+| display.hdr_paper_white | auto (default) / 80..500 | (hdr, live) nits of SDR white in HDR: auto = Windows' SDR content brightness slider (200 if unknown). `PS2_HDR_PAPER`. Menu: Display > HDR brightness |
+| display.hdr_peak | auto (default) / 300..10000 | (hdr, live) nits of the brightest highlights (pure white of the 3D): auto = the display's MaxLuminance (never below the paper white). `PS2_HDR_PEAK`. Menu: Display > HDR peak brightness |
 | window.show_fps | on/off | title "Sly 2: Band of Thieves - 59.9 fps" instead of "Sly 2: Band of Thieves", and (pc-menu) a counter in the top left corner of the picture (menu_overlay.c; also fullscreen) |
 
 ### Look and Quality (menu overhaul, owner decisions 2026-11-06)
@@ -219,6 +225,10 @@ swapchain|shader` (that step fails: the software renderer runs), `PS2_GPU_FL=11_
 scale), `PS2_GS_SCALER=auto|lanczos|catmull-rom|box|bilinear|point`, `PS2_GS_THIN_WIDTH=<samples>` (thin outlines).
 Widescreen (M10): `PS2_GS_ASPECT=W:H` - the aspect the GPU renderer widens its displayed buffers for (default: the
 game's display aspect, per picture; e.g. `4:3` keeps N x N samples at 16:9, the M7 behaviour).
+Sharp HUD and menus (hudhd, notes/d3d11-renderer.md "Sharp HUD and menus"; on in Faithful and Reimagined, off in Retro):
+`PS2_HUDHD=0|1` (all of it), `PS2_HUDHD_AA=0` (the 2D edge anti-aliasing alone), `PS2_HUDHD_PRESENT=0` (modern frames shown
+through the grid again, the old fallback), `PS2_HUDHD_DBG=1` (what the 2D texture rules read is magenta), `PS2_HUDHD_LOG=1`,
+`PS2_HUDHD_SHOT=<dir>:<from>:<n>:<every>` (modern pictures as PNG); in-run A/B `PS2_GPU_AB=<frames> PS2_GPU_AB_R8=32768`.
 
 Writing: the game changes only the keys it remembers (`settings_set` -> `settings_update_text`, a
 pure function): the key's line is rewritten in place (a comment after the value is kept), a missing
