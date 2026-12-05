@@ -224,9 +224,11 @@ keys equal the player's (Faithful census vs Reimagined run of the ep1 hub: 547 o
 **Measured** (RTX 4060 Ti, i7-14700F; 5 agents' game runs shared the PC all day - GPU 100 % busy, up to 7.4 of 8 GB video
 memory, CPU 90 % - so every number below is contended):
 - Census per level: 33-37 s with a 30 s look (lists vs the prototype's: w2 555 / 567, w3 204-209 / 216, w12 376-381 /
-  377, w4 446 / 479), 57 s with 40 s under heavy contention; default 50 s -> ~58 s: **41 levels ~40 min**.
+  377, w4 446 / 479), 57 s with 40 s under heavy contention; default 50 s: ~60 s while the game sits in a menu or the
+  title, **113-136 s while it is played at 165 fps** (the census is a background process; run 2 below): 41 levels
+  ~40 min in menus, ~80 min while playing.
 - Sources per level (warm cache of the owner, 912 images): w2 263, w3 118-181, w12 297-301, w4 343; ~35 KB each; the whole
-  game ~4500 images, ~170 MB of cache (the prototype's numbers): the menu's estimate (58 s and 4.2 MB per level left,
+  game ~4500 images, ~170 MB of cache (the prototype's numbers): the menu's estimate (90 s - then the measured average - and 4.2 MB per level left,
   110 textures per level at ~0.4 s of play each).
 - Builds: the net gets at most a quarter of 80 % of the frame interval (1.2 ms at 165 Hz); on a quiet GPU ~70 ms of GPU per
   texture -> ~0.4 s of play per texture, the whole game ~30 min of play, overlapping the census. Under today's contention
@@ -234,16 +236,28 @@ memory, CPU 90 % - so every number below is contended):
   net is released and the builds wait, as for any build. The EcoQoS census makes no progress while the PC's cores are
   saturated by other programs (the game always comes first; PS2_PREPARE_ECO=0 for tests).
 - Frame times at the owner's settings (prepare_gate -Mode both, the owner's cache copy, ep2 hub walk, 165 fps, after
-  60 s; other agents' game runs during both, so the noise is larger than any effect):
+  60 s; other agents' game runs during every run - different ones in each - so neither pair is clean):
 
 | run | GPU+present avg / p99 / max ms | render thread avg / p99 / max | picture interval avg / p99 / max |
 |---|---|---|---|
 | preparing off | 16.00 / 24.64 / 219.78 | 1.90 / 3.92 / 93.94 | 17.96 / 42.86 / 308.90 |
 | preparing on (census running; the game's own 77 new ep2 textures first, sources waited) | 11.78 / 26.80 / 58.79 | 2.63 / 4.40 / 90.36 | 12.93 / 47.26 / 115.50 |
+| run 2 (merged tree, 450 s, the GPU lock held), preparing off | 10.11 / 17.32 / 22.68 | 1.39 / 2.10 / 38.57 | 10.28 / 26.96 / 591.98 |
+| run 2, preparing on (census of levels 2, 3, 12 + 4 started; 113 sources built during the walk) | 11.83 / 21.30 / 26.29 | 1.44 / 2.18 / 272.30 | 12.16 / 31.84 / 291.80 |
 
   What preparing adds is bounded by construction: builds share the cold cache's per-frame budget (the game's net: p50
-  0.5 ms, p99 3.0 ms per frame in the "on" run) and the census is a below-normal-priority process drawing 640 x 360 at
-  1x. A clean A/B on a quiet PC is still to do (the owner's own play is the real check).
+  0.25-0.5 ms, p99 3.0 ms, worst 5.0 ms per frame in the "on" runs) and the census is a below-normal-priority process
+  drawing 640 x 360 at 1x. Run 2 is the closer pair: preparing on cost ~+1.7 ms GPU + present on average and ~+4 ms at
+  p99, picture interval p99 27 -> 32 ms, render thread unchanged - with other games on the GPU in both runs (neither
+  reached 165 fps: ~97 and ~82 pictures per second), so part of it is noise. A clean A/B on a quiet PC is still to do;
+  the owner's own play at 165 Hz is the real check. If it judders, the fallback is small: run the census only while the
+  game is paused / in a menu / on the title (it can be told to wait), or a "prepare now" screen.
+- tex_pop_gate on the merged tree (owner's cache copy, under the lock): 0 visible swaps (2 out of sight), first images
+  AI 811 / Enhanced 86, <= 3 frames 884; GPU + present avg 5.93 p99 8.9 max 11.19 ms, render thread p99 1.79 ms.
+- Gates on the merged tree (main 8cd7f3b + this branch): run_tests 16/16; unit suites pass (menu 473) except `shot`,
+  which fails the same way with main's own exe on this loaded PC (a black picture at pad frame 300); m9_exact S1 + S3
+  -Game 57/57 identical; gpu_diff_all 28/28; gfx_stress_gate -Cold PASS (917 changes, 0 crashes; a first attempt
+  while the PC was saturated got 0 changes - runs stopped early, no crash - and passed when rerun).
 
 **Switches** (tests): PS2_PREPARE_START=1 (as the menu's Start), PS2_PREPARE_WORLDS=2,3,12 (only these levels),
 PS2_PREPARE_SWEEP=<s> (per level, default 50), PS2_PREPARE_DELAY=<s> (20); `ai-prep:` lines every 1800 frames in both

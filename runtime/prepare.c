@@ -449,7 +449,9 @@ static double free_mb(void) {
 }
 
 /* the status the menu shows (lock held) */
-#define WORLD_S 58.0                     /* census seconds per level until measured (50 s looking + load + files) */
+#define WORLD_S 90.0                     /* census seconds per level until measured (50 s looking + load + files: ~60 s while the
+                                          * game sits in a menu, 110-140 s while it is played at 165 fps - the census is a background
+                                          * process) */
 #define TEX_PER_WORLD 110.0              /* new textures per level (whole game ~4500, scripts/ai_prepare_all.ps1) */
 #define S_PER_TEX 0.40                   /* build seconds per texture at the default budget (~70 ms of GPU each) */
 #define MB_PER_WORLD 4.2                 /* cache MB per level (whole game ~170 MB) */

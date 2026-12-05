@@ -1,9 +1,9 @@
-﻿# wip: prepall - "Prepare all levels" in the Options menu
+# wip: prepall - "Prepare all levels" in the Options menu
 
 **Goal**: one Options entry that builds every level's Reimagined AI textures ahead of time (no builds while playing),
 in the background, resumable, cancellable, with progress + estimates; cache key/format unchanged (x4plus-v3).
 
-**Status**: in progress
+**Status**: complete (2026-12-05; branch next/prepall, not merged)
 
 ## Design (decided 2026-12-04)
 - Texture lists can only come from the engine drawing each level (no disc parser: notes/reimagined.md). So a **census
@@ -60,7 +60,8 @@ in the background, resumable, cancellable, with progress + estimates; cache key/
 3. Merged tree (301fbb8): run_tests 16/16; units all pass but shot (environmental, see above); m9_exact S1+S3 -Game
    57/57 identical; gpu_diff_all 28/28; gfx_stress -Cold: first run FAIL "0 changes, 2 runs stopped early" while the PC
    was busy, a single run after it PASS (238 changes, 0 crashes); full rerun in progress.
-4. Last: one more try for the lock (measure.ps1 -Tag pg5: prepare off/on + tex_pop_gate); cleanup; report.
+4. Done: pg5 under the lock (notes/ai-textures.md "Measured": run 2, tex_pop_gate 0 visible swaps); gfx_stress -Cold
+   rerun PASS (917 changes); WORLD_S 90 s (census while playing at 165 fps: 113-136 s per level); build dir cleaned.
 4. Final notes / progress entry, checkpoint complete, report.
 
 ## Findings / traps
