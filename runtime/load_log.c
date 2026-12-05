@@ -145,9 +145,9 @@ static DWORD WINAPI poll_thread(void* arg) {
             }
             fr0 = fr;
         }
-        uint32_t w = rd32(WID_CURRENT), p = rd32(WIPE), q = rd32(GAME_PENDING), c = (rd32(0x002F6340u) != 0xFFFFFFFFu) | rd32(0x002E6594u) << 1;   /* (card worker busy, card dialog mode) */
+        uint32_t w = rd32(WID_CURRENT), p = rd32(WIPE), q = rd32(GAME_PENDING), c = (rd32(0x002F6340u) != 0xFFFFFFFFu) | rd32(0x002E6594u) << 1 | rd32(0x002E65E8u) << 4 | rd32(0x002E65ECu) << 8;   /* (card worker busy, card dialog mode, card manager state / next) */
         if (w != wid || p != wipe || q != pend || c != card) {
-            fprintf(stderr, "[load] t %.3f v%u state: wid %d wipe %d pending %u card %s mode %u\n", now_s(), ps2_vblank_count(), (int)w, (int)p, q, c & 1 ? "busy" : "idle", c >> 1);
+            fprintf(stderr, "[load] t %.3f v%u state: wid %d wipe %d pending %u card %s mode %u state %u/%u\n", now_s(), ps2_vblank_count(), (int)w, (int)p, q, c & 1 ? "busy" : "idle", (c >> 1) & 7, (c >> 4) & 15, (c >> 8) & 15);
             wid = w; wipe = p; pend = q; card = c;
         }
     }

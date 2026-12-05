@@ -76,7 +76,8 @@ if ((Wait-Log 'title screen up' 0 120) -ge 0 -and (Wait-Log 'from 165FE4' 0 10) 
     Add-Content -Path (Join-Path $d 'input.txt') -Value '+0:start:10' -Encoding ascii; $again = 1
 }
 if ($Retry) {                                     # (title -> the job (direct) -> Job Failed -> X: the retry)
-    $pos = Wait-Load '[1-9]\d*' 0
+    $pos = Wait-Load '[1-9]\d*' 0                  # (the hub, then the game starts the job: 0x165710)
+    if ($pos -ge 0 -and (Wait-Log 'from 165710' 0 60) -ge 0) { $t = Read-Log; $pos = Wait-Load '[1-9]\d*' ($t.LastIndexOf('from 165710')) }
     if ($pos -lt 0) { $NoTravel = $true; $k = 99 }
     for ($k = 0; $pos -ge 0 -and $k -lt 60 -and -not $p.HasExited; $k++) {
         Start-Sleep -Seconds 2

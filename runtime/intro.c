@@ -17,8 +17,8 @@
  *     played level's) preloads are built (gpu_tex_ai.h "Ready before first sight"), at most 5 s: the opening keeps playing
  *     meanwhile, so the title screen never shows textures still changing (gpu_ai_level_ready: the title's own list; the last
  *     played level's preloads go on while the title is up). It also waits for the memory card worker (0x2F633C +4 = -1):
- *     and the card manager's boot check (op 5 starts it: dialog mode 0x2E6594 = 1 until done) - the save slots are read
- *     meanwhile, and START before that finds no save (0x165E38 shows the card dialog 0x1DD888 instead of resuming). Once the title screen runs (0x1DD964) or after
+ *     and the card manager's boot check (0x2E65E8: 15 -> 0 -> 3 -> 5 -> 6 = card read, save data found; other settled states
+ *     after 1.5 s): START before it finds no save and starts nothing (seen: the title then ignored the press). Once the title screen runs (0x1DD964) or after
  *     the answer, nothing is answered until the title world loads again. */
 #include "ps2_internal.h"
 #include "settings.h"
@@ -30,13 +30,15 @@
 #define PLAYLIST      0x002F66B0u      /* movie playlist: +0 count (<= 4), entries of 0x40 bytes from +4 */
 #define WID_CURRENT   0x003D4A68u
 #define BTN_START     0x0800u          /* the game's pad mask for START (0x1DD964) */
-#define AI_WAIT_MS    5000u
+#define AI_WAIT_MS    8000u
 #define CARD_WORKER   0x002F633Cu      /* the memory card worker: +4 = -1 when idle (menu_game.c) */
-#define CARD_MODE     (0x002E6550u + 0x44u)   /* the card manager's dialog mode: 1 = the boot check (op 5: 0x1ACC38(mgr, 1)) */
+#define CARD_STATE    0x002E65E8u      /* the card manager (0x2E65E0, per frame 0x1AB1A0): +8 state, +0xC the state it goes to */
+#define CARD_OK       6u               /* (0x1AB418) the card read, its save data found: the title's Resume knows its slot */
 #define CARD_WAIT_MS  8000u
 
 int gpu_ai_level_ready(uint32_t* frame) __attribute__((weak));   /* (gpu_tex_ai.h; tools without the GPU renderer: none) */
 int gpu_art_uses(uint32_t* frame) __attribute__((weak));
+void gpu_ai_preload_boost(int on) __attribute__((weak));
 
 static int armed;                      /* the title world was loaded: its opening may be skipped */
 static int title_new;                  /* (PS2_LOAD_LOG) the title screen's first update after that load */
@@ -72,6 +74,7 @@ void intro_title_up(ps2_ctx* ctx) {
     void load_log_mark(ps2_ctx*, int);
     if (title_new) { title_new = 0; load_log_mark(ctx, 5); }
     armed = 0;
+    if (gpu_ai_preload_boost) gpu_ai_preload_boost(0);
 }
 
 /* (patch at 0x1E4050: v0 = a level script's button condition, s3 = the condition, +0x10 its mask) */
@@ -80,15 +83,21 @@ void intro_button(ps2_ctx* ctx) {
     uint32_t mask = rd32(ctx->r[19].uw[0] + 0x10);
     if (!(mask & BTN_START) || rd32(WID_CURRENT) != 0) return;
     ULONGLONG waited = GetTickCount64() - armed_at;
-    if (rd32(CARD_WORKER + 4) != 0xFFFFFFFFu && waited < CARD_WAIT_MS) return;   /* (the boot's card check:
-                                         * the save slots still being read - START would find no save) */
+    uint32_t cs = rd32(CARD_STATE), cn = rd32(CARD_STATE + 4);   /* (the boot's card check: 15 -> 0 -> 3 -> 5 -> 6, ~0.1-0.5 s
+                                         * after the title world loaded; START before it finds no save: 0x165E38 starts nothing) */
+    int card_done = cs == cn && (cs == CARD_OK || (cs != 0 && cs != 3 && cs != 5 && cs != 15 && waited >= 1500));
+    if ((!card_done || rd32(CARD_WORKER + 4) != 0xFFFFFFFFu) && waited < CARD_WAIT_MS) return;
     if (settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED && ps2_settings.renderer_gpu && gpu_ai_level_ready && waited < AI_WAIT_MS) {
         uint32_t fr = 0;                 /* (Reimagined: the title's images first - evaluated by a frame after the load) */
         int ready = gpu_ai_level_ready(&fr);
-        if (!ready || (int32_t)(fr - armed_frame) < 2) return;
+        if (ready < 2 || (int32_t)(fr - armed_frame) < 2) {   /* (meanwhile the preloads may use more of each frame) */
+            if (gpu_ai_preload_boost) gpu_ai_preload_boost(1);
+            return;
+        }
     }
     armed = 0;
+    if (gpu_ai_preload_boost) gpu_ai_preload_boost(0);
     ctx->r[2].ud[0] = mask & BTN_START;
     fprintf(stderr, "[intro] opening skipped, %.2f s after the title world loaded ([game] intro = skip)%s\n", waited / 1000.0,
-            waited >= AI_WAIT_MS ? " - Reimagined textures not ready after 5 s" : "");
+            waited >= AI_WAIT_MS ? " - Reimagined textures not ready after 8 s" : "");
 }
