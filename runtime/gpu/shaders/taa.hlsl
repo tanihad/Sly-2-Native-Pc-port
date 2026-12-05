@@ -158,13 +158,14 @@ float4 ps_taa_resolve(float4 pos : SV_Position) : SV_Target {
     lo = min(lo, cy); hi = max(hi, cy);
     bool valid = t_p2.y > 0.5 && own.w > 0.1 && m.w > 0.1 && all(q >= 0.0) && all(q <= t_out.xy);
     float dis = 0.0;
-    if (valid) {                                    // (disocclusion: last frame's surface there was another one)
+    if (valid) {                                    // (disocclusion: last frame's surface there was another one - compared
+                                                    //  with the surface whose motion is taken: at an edge the front one's)
         float2 rq = q * t_map.xy - 0.5;
         int2 r0 = int2(floor(rq));
         float bestr = 1e9;
         [unroll] for (int b = 0; b < 4; b++) {
             float4 mp = t_motp.Load(int3(clamp(r0 + int2(b & 1, b >> 1), int2(0, 0), rmx), 0));
-            bestr = min(bestr, abs(mp.z - own.z) / max(abs(own.z), 1e-20));
+            bestr = min(bestr, abs(mp.z - m.z) / max(abs(m.z), 1e-20));   // (the surface the motion is of)
         }
         dis = saturate((bestr - t_p2.x) / t_p2.x);
         if (dis >= 1.0) valid = false;

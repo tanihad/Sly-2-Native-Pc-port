@@ -6,10 +6,12 @@
 #               flicker per motion of each set with build\stability_check.exe at 8 x 8 blocks (thresholds 3 and 12) and
 #               2 x 2 blocks (edge shimmer: pixel-scale crawl). Dumps deleted unless -Keep.
 #   -Mode dump  one run as configured (no A/B), the pictures kept in build\taa\<Tag> for scripts\taa_compare.c.
+#   -Mode cost  no dumps, the in-run A/B every -Phase pictures (default 120 here) at -Fps (165): the GPU time per picture
+#               of each phase ("ab-gpu", "ab-worst" lines; A TAA off, B on - -Mask another R8P bit). Needs the GPU lock.
 #   -Shot orbit (ep1 hub: Sly runs, the camera orbits) | trees (ep2 hub: past a torch into the trees' shadows)
 #   -Ini "section.key=value;..." over the owner's set; -Extra "ENV=value;..."
-param([ValidateSet('ab', 'dump')][string]$Mode = 'ab', [ValidateSet('orbit', 'trees')][string]$Shot = 'orbit', [int]$Frames = 300,
-      [int]$Phase = 24, [int]$Skip = 8, [string]$Tag = '', [string]$Ini = '', [string]$Extra = '', [switch]$Keep, [string]$Exe = '')
+param([ValidateSet('ab', 'dump', 'cost')][string]$Mode = 'ab', [ValidateSet('orbit', 'trees')][string]$Shot = 'orbit', [int]$Frames = 300,
+      [int]$Phase = 24, [int]$Skip = 8, [string]$Tag = '', [string]$Ini = '', [string]$Extra = '', [switch]$Keep, [string]$Exe = '', [int]$Seconds = 0, [switch]$NoAi, [string]$Fps = '120', [int]$Mask = 65536)
 $wt = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'project.ps1')
 $chk = Join-Path $wt 'build\stability_check.exe'
@@ -22,17 +24,26 @@ if (-not $Tag) { $Tag = "taa_$Mode`_$Shot" }
 $w = Join-Path $wt 'build\models\x4plus.bin'
 if (Test-Path $w) { $env:PS2_AI_WEIGHTS = $w }
 if (-not $env:PS2_TEXCACHE_SEED) { $env:PS2_TEXCACHE_SEED = Join-Path $wt 'build\reimagine\texcache' }
+if ($NoAi) {   # (picture comparisons between runs: no AI textures at all - Faithful's, the same in every run)
+    $env:PS2_AI_WEIGHTS = Join-Path $wt 'build\models\none.bin'
+    $env:PS2_TEXCACHE_SEED = Join-Path $wt "build\reimagine\texcache_none_$Tag"
+    Remove-Item -Recurse -Force $env:PS2_TEXCACHE_SEED -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $env:PS2_TEXCACHE_SEED | Out-Null
+}
 $owner = "graphics.look=reimagined;graphics.render_scale=100%;graphics.msaa=2x;graphics.outlines=thin;graphics.filters=modern;" +
          "graphics.motion_blur=off;graphics.lighting=enhanced;graphics.textures=enhanced;graphics.preset=custom"
 if ($Ini) { $owner += ";$Ini" }
-if ($Shot -eq 'orbit') { $scene = 'ep1_hub'; $pad = "+2000:cross:6,+1000:lup:1500,+0:rright:1500,+300:dump:$Frames" }
+if ($Mode -eq 'cost') { if ($Phase -eq 24) { $Phase = 120 }; if ($Fps -eq '120') { $Fps = '165' } }
+if ($Mode -eq 'cost' -and $Shot -eq 'orbit') { $scene = 'ep1_hub'; $pad = '+2000:cross:6,+1000:lup:9000,+0:rright:9000' }
+elseif ($Mode -eq 'cost') { $scene = 'ep2_hub'; $pad = '+2000:cross:6,+1000:lup:400,+0:lleft:200,+400:lup:9000,+0:rleft:9000' }
+elseif ($Shot -eq 'orbit') { $scene = 'ep1_hub'; $pad = "+2000:cross:6,+1000:lup:1500,+0:rright:1500,+300:dump:$Frames" }
 else { $scene = 'ep2_hub'; $pad = "+2000:cross:6,+1000:lup:400,+0:lleft:200,+50:dump:$Frames,+350:lup:600" }
-$ex = "PS2_LIGHT=;PS2_LIGHT_LOG=;PS2_DUMP_BMP=1;PS2_DUMP_WAIT=1;PS2_TEX_SWAPLOG=1;PS2_DUMP_FROM=script;PS2_DUMP_TO=0;PS2_FRAME_DT_FIXED=1;PS2_TAA_LOG=1;PS2_REIM_LOG=1"
+$ex = if ($Mode -eq 'cost') { "PS2_LIGHT=;PS2_LIGHT_LOG=;PS2_DUMP_FROM=99999999;PS2_DUMP_TO=0;PS2_TAA_LOG=1;PS2_GPU_AB_R8=$Mask" } else { "PS2_LIGHT=;PS2_LIGHT_LOG=;PS2_DUMP_BMP=1;PS2_DUMP_WAIT=1;PS2_TEX_SWAPLOG=1;PS2_DUMP_FROM=script;PS2_DUMP_TO=0;PS2_FRAME_DT_FIXED=1;PS2_TAA_LOG=1;PS2_REIM_LOG=1" }
 if ($Mode -eq 'ab') { $ex += ";PS2_GPU_AB_R8=65536;PS2_GPU_AB_LOG=1" }
 if ($Extra) { $ex += ";$Extra" }
 if ($Exe) { $env:M9_GAME_EXE = $Exe }
 $la = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'light_shots.ps1'), '-Scene', $scene, '-At', '1', '-Frames', '1',
-        '-Every', '1', '-Phase', "$Phase", '-Fps', '120', '-Seconds', "$([int](240 + $Frames * 0.4))", '-Tag', $Tag, '-Ini', $owner,
+        '-Every', '1', '-Phase', "$Phase", '-Fps', $Fps, '-Seconds', "$(if ($Seconds) { $Seconds } else { [int](240 + $Frames * 0.4) })", '-Tag', $Tag, '-Ini', $owner,
         '-Extra', $ex, '-PadAll', $pad)
 if ($Mode -eq 'dump') { $la += '-NoAB' }
 powershell @la | Out-Null
@@ -41,6 +52,11 @@ $d = Join-Path $wt "build\light\shots\$($scene)__$Tag"
 $n = @(Get-ChildItem $d -Filter 'frame_*.bmp' -ErrorAction SilentlyContinue).Count
 "$Tag`: $n pictures"
 Select-String -Path (Join-Path $d 'run.log') -Pattern 'taa:' -ErrorAction SilentlyContinue | Select-Object -Last 1 | ForEach-Object { "  $($_.Line.Trim())" }
+if ($Mode -eq 'cost') {
+    Select-String -Path (Join-Path $d 'run.log') -Pattern 'ab-gpu|ab-worst' | ForEach-Object { "  $($_.Line.Trim())" }
+    Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+    exit 0
+}
 if ($Mode -eq 'dump') {
     $out = Join-Path $wt "build\taa\$Tag"
     Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
