@@ -34,7 +34,11 @@ VBlank->Present 24-38 -> 1.4-1.8 ms. Notes: frame-rate.md "Smooth motion above 6
 
 ## Gates (final code)
 - run_tests 16/16; units 28 suites 0 failed (pacing incl. test_frame_pace); gpu_diff_all mixed S=1 28/28.
-- running: m9_exact S1+S3 -Game (base build\m9base = main's gpu_diff_mixed_s1 copy), r2_sweep F + R (ep1,ep3,m2 x tfo,tfb,mf).
+- Pre-merge: m9_exact S1+S3 -Game all identical; r2_sweep F 6/6, R 6/6 (ep1,ep3 x tfo,tfb,mf).
+- Interrupted 16:53 during reim_stability -Cold (coordinator removed the stale lock). Merged main (prepall 0003e21) -> 4122108
+  (conflict: ps2_runtime.c includes). On the merge: run_tests 16/16, units 0 failed, gpu_diff_all 28/28, m9_exact all identical.
+  r2_sweep under heavy load from other jobs (4 games): F 4/6 (tfo FAIL with 43 / 176 pictures), R 2/6 NO DATA; an A/B
+  flicker_run with PS2_FRAME_PACE=0 vs 1 under that load: NO DATA in both -> load, not the pacer. Rerun under the lock.
 
 ## Next
 1. reim_stability_gate warm + -Cold, gfx_stress_gate -Cold (lock).
