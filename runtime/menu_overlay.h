@@ -25,6 +25,8 @@ void overlay_request_shot(const char* path);
  * Sly2_YYYY-MM-DD_HH-MM-SS.png (PS2_SCREENSHOT_DIR: another folder), written on a worker thread; "Screenshot saved"
  * shows for 1.5 s afterwards. Any thread. */
 void overlay_request_screenshot(void);
+/* (prepall) a short notice at the bottom of the picture for ms milliseconds (any thread), e.g. "All levels prepared" */
+void overlay_toast(const char* text, int ms);
 /* (pc-menu2) the overlay changes between the game's pictures (the menu is open: the mouse, animations): the presenters
  * present at the display's refresh meanwhile (gpu_present.c gpu_present_menu, window.c) */
 int  overlay_wants_frames(void);
