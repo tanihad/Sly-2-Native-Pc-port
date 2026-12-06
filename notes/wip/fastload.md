@@ -16,14 +16,16 @@ main 8cd7f3b).
   (Reimagined: only once the level's list is ready). PS2_FASTLOAD=0 off. GS wait reasons in the load log.
 - scripts/load_times.ps1 (+ -Retry: m1_neela Job Failed -> X). notes/loading.md draft. run_tests 16/16, 28 unit suites pass.
 
+- Locked sessions 1+2 (build\loadtimes\session1.txt / session2.txt): table in notes/loading.md. Session 2 on final code:
+  tex_pop_gate PASS (0 visible), gfx_stress_gate -Cold PASS (1995 changes). Main 0003e21 merged (61c0292, menu.h conflict:
+  both rows kept).
+
 ## In progress
-- locked measurement session build\loadtimes\session.ps1 (b1,a1,brt,art,b2,a2 -> session1.txt); gpu_diff_all running.
+- Final gates on the merged tree: run_tests 16/16; unit suites, gpu_diff_all, m9_exact running; then a locked session
+  (tex_pop, gfx_stress -Cold, a5 + apl2 playthrough) on the merged exe.
 
 ## Next
-1. Fill notes/loading.md table from session1.txt; progress.md entry.
-2. Gates: m9_exact S1+S3 -Game (base copy of main build\gpu_diff_mixed_s1\gs_replay.exe), tex_pop_gate,
-   gfx_stress_gate -Cold (in the lock), playthrough (saves/loads, deaths, job starts).
-3. Cleanup build dir (keep final exe), mark complete.
+1. progress.md entry, cleanup (build dir: keep build\rel\sly2.exe), Status: complete, final commit, report.
 
 ## Findings / traps
 - Movie skip exists in the game (0x1B3DB4 mask 0x91F) except movie 0x2A39A8 on first view per session (flag 0x2F68F8).

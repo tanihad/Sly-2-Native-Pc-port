@@ -26,12 +26,13 @@ disc's start-up unchanged):
   back (count - 1). The op's transition still runs; only the movie is not played.
 - `intro_button` (before 0x1E4050): once the title world has loaded (`intro_load_end`, 0x20EF74), its first START
   condition is answered "pressed" - the game's own skip, the same state as a player pressing START. It waits (the
-  opening keeps playing meanwhile, at most 5 s / 8 s) for
-  - the memory card worker to be idle (0x2F633C +4 = -1): the title reads the save slots and the legal screen used to
-    cover that;
-  - with Reimagined textures: the title's own list of AI images to be built (gpu_tex_ai.h `gpu_ai_level_ready`, see
-    below), so the title screen never shows textures changing. The last played level's preloads (for Resume Game) go on
-    while the title is up.
+  opening keeps playing meanwhile, at most 8 s) for
+  - the memory card worker to be idle (0x2F633C +4 = -1);
+  - the card manager's boot check (state 0x2E65E8 = 6: the save data read; START before it finds no save);
+  - with Reimagined textures: the title's list and the last played level's list of AI images built (gpu_tex_ai.h
+    `gpu_ai_level_ready` = 2, see below; the preloads may use 8 ms a frame meanwhile, `gpu_ai_preload_boost`), so the
+    title never shows textures changing and Resume Game starts with the level's images ready, as the 30 s of the
+    original start-up allowed.
 - `intro_title_up` (0x1DD964, the title asks for START): nothing more is answered until the title world loads again.
 
 **Other skips that exist** (not changed): movies (chalk talks, episode intros and endings, Watch a Movie) are skippable
@@ -87,4 +88,43 @@ scripts/load_times.ps1 (one headless run on the owner's settings, warm texture c
 episode 1 failed by standing still -> X = the retry; `-Intro show -Extra PS2_FASTLOAD=0` = before). Seconds from the
 transition (input) to the first frame with the level's 3D.
 
-(table: see the end of this file, filled in by the measurement session)
+Locked sessions (gpu-measure.lock), 2560 x 1440, 165 fps, Reimagined, warm cache. Session 2 (2026-12-05 09:3x, quiet GPU,
+final code): before = brt2 (intro show, PS2_FASTLOAD=0), after = a3 / a4 / art2. Session 1 (06:4x, other agents' unlocked
+game runs on the GPU): before b1 / b2, after a1 / a2 (before the title-waits-for-all-lists change).
+
+| load (input -> first frame of the level's 3D) | before | after | of which the wipe |
+|---|---|---|---|
+| boot -> title screen | 33.9 (session 1: 35.8 / 47.8) | **4.1 / 4.1 / 4.4** (session 1: 5.9 / 3.9) | - |
+| title -> ep2 hub (Resume Game) | 0.31 (0.67 / 0.56) | 0.30 / 0.30 (0.66 / 0.51) | none |
+| hub -> job (game's job start, wiped) | 2.04 (2.19 / 2.25) | 1.92 / 2.02 (2.11 / 2.19) | 1.72-1.94 |
+| job -> hub (w8) | (0.65 / 0.49) | 0.28 / 0.28 (0.57 / 0.38) | none |
+| door into a job level (0x228610, wiped) | (2.18 / 2.17) | 1.92 (2.09 / 2.04) | 1.74 |
+| level change ep2 -> ep1 hub | (0.77 / 0.48) | 0.32 / 0.32 (0.67 / 0.37) | none |
+
+- The disc and the EE are already fast: a level is 0.15-0.45 s of EE work, 7-13 MB read in 0.004-0.04 s.
+- Start-up: 34-48 s -> 4 s (legal screen 4.4 s + opening ~28 s gone; the start-up's GPU stall - Reimagined image classes
+  being created while the EE waited for each picture, 2-2.5 s - no longer holds the EE). With Reimagined the title now
+  waits for the title's and the last level's AI lists (1.5-1.9 s after the title world loaded, preloads boosted to 8 ms
+  a frame meanwhile): tex_pop_gate after it: 0 visible swaps, first images <= 3 frames 939, 4-15 frames 15, > 15 none
+  (before this wait, with the title up after 0.2 s: 805 / 45 / 71 between 16 and 63 frames).
+- Level loads on a quiet GPU: unchanged within noise (the presenter keeps up); the gain of not waiting for pictures
+  shows when the GPU is busy (session 1: 0.1 s per load; unlocked runs with other agents' games: up to several s).
+- Death mask / Job Failed -> retry use the wiped transition + level load (the same as a job start: ~1.7-1.9 s wipe +
+  0.2-0.3 s load); the scripted retry (-Retry) did not reach Neyla's Job Failed page in the locked runs, so it is not
+  in the table. Poking sly.hpCur (0x3D4AB0) to 0 does not kill Sly.
+- The remaining time of wiped loads is the wipe (80-90 %): game time, the same on the PS2. Owner decision below.
+
+## Owner decision
+
+- **Faster wipe** (the Sly-mask iris before / after job starts, doors, deaths, retries: ~1.8 s closing + ~1.8 s opening
+  while playing): could be played at 2x (its 2D scene's clock) as an option. Not done: it is the game's presentation,
+  not a loading cost.
+
+## Traps
+
+- [IO.File] relative paths resolve against the .NET current directory (the main checkout), not PowerShell's location.
+- Unlocked timing runs are meaningless on this PC while other agents run games (wipes of 20 s, 2.9 s GPU frames: the
+  title then seems to ignore START - the game just crawls; load_times.ps1 presses START again and says so).
+- The card manager (0x2E65E0, per frame 0x1AB1A0) reads the card after the title world loaded: state +8 15 -> 0 -> 3 ->
+  5 -> 6 (= save data found); dialog mode 0x2E6594 stays 1. intro.c waits for 6 (other settled states after 1.5 s).
+- Frame dumps: fastload never drops a dumped VBlank (ps2_dump_wanted), so dump runs see every picture.
