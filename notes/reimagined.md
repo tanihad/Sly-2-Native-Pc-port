@@ -557,8 +557,8 @@ positions go into the table the outlines look up.
 
 **GPU** (runtime/gpu/shaders/r2_tess.hlsl; r2gpu gained hull / domain stages): the R2 vertex shader as it is (VU-exact
 corners), plus the skinned object-space position and smooth normal in plain floats; the hull stage sets each edge's
-factor from the curve's bulge in target pixels (enough segments that the chord error stays under 0.5 / 0.35 / 0.25 px at
-Medium / High / Ultra, at most 5 / 8 / 12; 1 = the triangle as it was where the mesh is flat or the weights are 0) -
+factor from the curve's bulge in target pixels (enough segments that the chord error stays under 1.2 / 0.8 / 0.5 px at
+Medium / High / Ultra, at most 3 / 4 / 6; 1 = the triangle as it was where the mesh is flat or the weights are 0) -
 symmetric in the edge's corners so both patches agree; the domain stage moves a point toward its corners' tangent planes
 (Phong, alpha 0.6 x the weight: PS2_REIM_TESS_A), projects it through the entry's world x clip and the frame's screen
 model, and adds the corners' (VU-exact - model) offsets blended, so the corners keep the game's exact positions and Z.
@@ -570,7 +570,7 @@ silhouettes are not lit as world.
 
 **Outlines** (runtime/r2/r2_outline.c): the EE runs the outline program in C; an outline vertex's smooth normal and weight
 come from the table by its rest position and are skinned with the batch's bones; a silhouette edge whose corners have
-weights is emitted as K lines along the same Phong curve (K from the bulge in GS pixels, at most 3 / 4 / 6), each pushed
+weights is emitted as K lines along the same Phong curve (K from the bulge: 0.3 / 0.2 / 0.12 GS pixels, at most 2 / 3 / 4), each pushed
 out and kicked exactly as the program's own line; K = 1 is the program's line bit for bit. So the black lines bend with
 the rounded silhouette (thin outlines: round caps join the segments).
 
@@ -583,6 +583,24 @@ compare separate runs for outlines).
 has an alternate form, guard-band meshes the R2 capture keeps exact) stay as they are; the motion-vector pass (off unless
 PS2_MFT_MV=1) and the key light's shadow casters use the flat meshes (sub-pixel difference in the shadow map).
 
+**Cost** (owner's settings: 2560 x 1440, 100 %, MSAA 2x, thin outlines, modern filters, motion blur off, Reimagined,
+165 fps; in-run A/B PS2_GPU_AB=60 PS2_GPU_AB_R8=65536, PS2_GPU_PROF=2, under the GPU lock; RTX 4060 Ti):
+
+| scene | GPU ms per frame off / on | r2 (meshes) | game-lit mask | outline lines | r2 primitives |
+|---|---|---|---|---|---|
+| ep1 hub, Sly close | 7.858 / 8.267 (+0.41) | 2.612 / 2.928 | 0.316 / 0.406 | 0.703 / 0.695 | 84.0k / 110.1k |
+| m2 boardroom (several characters) | 9.246 / 9.544 (+0.30) | 1.860 / 2.071 | 0.175 / 0.228 | 0.665 / 0.665 | 15.3k / 40.4k |
+
+PS invocations change by < 1 % (the pixels are the same; the cost is the hull / domain work and the extra vertices). A
+first version (High: 0.35 px, up to 8 segments, outline lines up to 4 per edge) cost +0.78 ms in the ep1 scene (outline
+lines 2.2k -> 7.1k, +0.32 ms alone): the defaults were relaxed to the table's values with no visible difference at 1440p.
+
+**Gates** (code of the final merge with main 0003e21): run_tests 16/16; unit suites 28/28 (shot needs a quiet PC);
+compiled shaders: main's 356 byte-identical, 5 new (Faithful / Retro unchanged; the CPU side only fills the unused vertex
+word and a position table); gpu_diff_all 28/28; m9_exact S1 + S3 -Game all identical; r2_sweep Faithful ep1 / ep3 /
+m2_boardroom tfo, tfb, mf 9/9 and Reimagined ep1 / m2_boardroom tfo, mf 4/4; reim_stability_gate warm PASS (orbit 0.957x,
+trees 1.031x) and -Cold PASS (0.936x, 1.051x); reim_shadow_gate -Runs 3 PASS (world 0.449x, characters 0.589x, stacked
+2.33 -> 0.32 %); gfx_stress_gate -Cold PASS (1882 changes, 0 crashes).
 ### B. Character textures: anime 6B vs x4plus vs prefilters (research)
 
 The 19 character textures of the ep1 safehouse (Sly, Bentley, Murray; 32x16 .. 256x128) dumped from a run (PS2_TEX_DUMP=1
