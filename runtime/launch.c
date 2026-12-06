@@ -187,6 +187,12 @@ static void arg1_wide(const char* arg, wchar_t* out, size_t cap) {
     if (w) LocalFree(w);
 }
 
+/* (prepall) what this run started from, for a copy of itself (runtime/prepare.c): the extracted executable given as
+ * argv[1] (development, tests; else empty) and the disc image */
+static wchar_t run_elf[1024], run_disc[1024];
+const wchar_t* launch_run_elf(void) { return run_elf; }
+const wchar_t* launch_run_disc(void) { return run_disc; }
+
 uint8_t* launch_load_game(int argc, char** argv, int headless, size_t* size) {
     static wchar_t disc[1024];
     const wchar_t* env = _wgetenv(L"PS2_ISO");
@@ -197,8 +203,9 @@ uint8_t* launch_load_game(int argc, char** argv, int headless, size_t* size) {
         uint8_t* buf = read_elf_file(disc, size, &is_file);
         if (!is_file) launch_fatal("cannot open %s", u8(disc));
         if (buf) {                                   /* the executable itself (development, tests) */
-            if (env && *env) cdvd_set_image(env);
-            else if (ps2_settings.disc[0] && utf8_to_wide(ps2_settings.disc, disc, 1024)) cdvd_set_image(disc);
+            wcscpy(run_elf, disc);
+            if (env && *env) { cdvd_set_image(env); wcsncpy(run_disc, env, 1023); }
+            else if (ps2_settings.disc[0] && utf8_to_wide(ps2_settings.disc, disc, 1024)) { cdvd_set_image(disc); wcscpy(run_disc, disc); }
             return buf;
         }
         /* else a disc image (dropped on the exe, or "sly2.exe x.iso") */
@@ -254,5 +261,6 @@ uint8_t* launch_load_game(int argc, char** argv, int headless, size_t* size) {
     }
     fprintf(stderr, "[launch] %s from the disc image %s\n", LAUNCH_BOOT_ELF, u8(disc));
     cdvd_set_image(disc);
+    wcscpy(run_disc, disc);
     return elf;
 }

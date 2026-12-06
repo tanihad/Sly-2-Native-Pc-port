@@ -111,15 +111,31 @@ static void task_parse(const char* s) {
     }
 }
 
+/* (prepall) runtime/prepare.c: the census process loads every world itself, from the top of the main loop */
+extern int prepare_child_on(void) __attribute__((weak));
+extern void prepare_child_frame(void) __attribute__((weak));
+static int prep_child;
+/* load world wid at its default start point at the next top of the main loop (as a PS2_TASK_SET w<wid> item) */
+void warp_request_world(int wid) {
+    if (task_n >= 64) return;
+    task_req[task_n].kind = REQ_WORLD;
+    task_req[task_n].oid = 0;
+    task_req[task_n].state = wid;
+    task_req[task_n++].vblank = 0;
+    task_on = 1;
+}
+
 int warp_init(void) {
+    prep_child = prepare_child_on && prepare_child_on();
+    if (prep_child) task_on = 1;         /* (prepall: the hook runs prepare_child_frame) */
     const char* ts = getenv("PS2_TASK_SET");
     task_file = getenv("PS2_TASK_FILE");
     if (task_file && !*task_file) task_file = NULL;
     const char* e = getenv("PS2_WARP_TASK");
     int any = (e && *e) || (ts && *ts) || task_file;
-    if (!any) return 0;
+    if (!any) return prep_child;
     if (ts && *ts) task_parse(ts);
-    task_on = task_n > 0 || task_file;
+    task_on = task_n > 0 || task_file || prep_child;
     if (!e || !*e) return task_on;
     char* end;
     warp_oid = (uint32_t)strtoul(e, &end, 0);
@@ -212,6 +228,7 @@ void warp_on_call(ps2_ctx* ctx, uint32_t addr) {
             checked = rd32(FRAME_TOP_RA - 8) == 0x0C083A24u ? 1 : -1;
             if (checked < 0) fprintf(stderr, "[task] unexpected code at 0x%08X; PS2_TASK_SET/FILE ignored\n", FRAME_TOP_RA - 8);
         }
+        if (checked > 0 && prep_child) prepare_child_frame();   /* (prepall: may queue a world load) */
         if (checked > 0) task_run_requests(ctx);
     }
     if (warp_state != 1 || addr != FN_TRANSITION || ctx->r[REG_RA].uw[0] != RESUME_RA) return;
