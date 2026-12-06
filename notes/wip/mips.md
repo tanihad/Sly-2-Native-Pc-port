@@ -49,15 +49,17 @@ Reimagined surely, Faithful only a pure sampling-quality change, Retro off.
   main's exe per notes/wip/charshadow.md); gpu_diff_all 28/28; m9_exact S1+S3 -Game all identical (base
   build\mips\base\gs_replay.exe).
 
+- Locked batch done before the merge (build\mips\batch.log): pan A/B (in the notes), cost -0.03 ms, stability warm PASS
+  (orbit 0.948x, trees 1.04x), -Cold PASS (0.934x, 1.064x), tex_pop PASS (0 visible swaps), shadow -Runs 3 PASS,
+  gfx_stress -Cold PASS (1922 changes, 0 crashes). Notes section filled (9aef682).
+- Merged main 0003e21 (prepall) -> 48e48b1; rebuilt; run_tests 16/16, units 27/28 (shot: "picture content" flake),
+  gpu_diff_all 28/28, m9_exact all identical.
+
 ## In progress
 
-- build\mips\batch.ps1 (local): ONE lock session - pan A/B Reimagined + Faithful, cost (ab-gpu), reim_stability_gate
-  warm + -Cold, tex_pop_gate, reim_shadow_gate -Runs 3, gfx_stress_gate -Cold; results build\mips\batch.log. The lock
-  is contested (integ / fastload re-take it within the 60 s poll): waited 1 h+.
-- r2_sweep Faithful + Reimagined (ep1, ep3, m2_boardroom x tfo, tfb, mf) running.
+- On the merged tree: r2_sweep both looks (build\mips\correct.ps1 -> correct.log), locked gates again
+  (build\mips\batch.ps1 -> batch2.log; waits for the contested lock).
 
 ## Next
 
-1. Fill GAME_RESULTS_PENDING in notes/enhanced-textures.md from batch.log; gates line.
-3. Cost (lock): light_shots -Phase 24 -Fps unlimited PS2_GPU_AB_R8=1048576 -> ab-gpu / ab-worst.
-4. Gates, notes section in notes/enhanced-textures.md + settings.md (aniso by Quality).
+1. Gates line in notes/enhanced-textures.md, Status complete, clean build dir (keep build\rel\sly2.exe).
