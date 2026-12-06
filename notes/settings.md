@@ -20,6 +20,12 @@ for the GUI build, the log (`sly2.log`, the previous run's `sly2.previous.log`):
 
 The memory card folder can still be overridden with `PS2_MEMCARD_DIR` (tests, scripts\warp.py).
 
+(prepall) "Prepare all levels" (Options > Graphics, Look = Reimagined) keeps its state with the Reimagined texture cache,
+not in sly2.ini (it is an action, not an option): `textures\reimagined\x4plus-v3\prepare\state.txt` (on / off / done),
+`progress.txt` (the levels looked at), `src\` (sources waiting to be built) and `run\` (the census process' own settings,
+memory card and log - never the player's). Deleting the cache folder resets it with the images
+(notes/ai-textures.md "Prepare all levels").
+
 ## Format
 
 INI. `key = value`, comments start with `;` or `#` (also after a value), `[section]` headers; keys

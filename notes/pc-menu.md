@@ -264,6 +264,7 @@ to that row; the page's tab stays lit.
 | | Anti-aliasing | Off / Low (4x MSAA) / High (8x MSAA) (2x only when a file has it; Modern at a percentage only) | graphics.msaa |
 | | Temporal anti-aliasing | Off / On (upscale: with the MSAA above; below 100 % also temporal upscaling; Modern at a percentage only; "Off", locked, under Retro) | graphics.taa |
 | | Outlines | Original / Thin | graphics.outlines |
+| | Prepare all levels (Look = Reimagined only) | an action; its value is the status ("Not started", "12 of 41 ready", "Preparing: 12 of 41", "Finishing", "All 41 levels ready"); Start / Stop asked first (time + disk) | `<cache>\prepare\state.txt` (notes/ai-textures.md "Prepare all levels") |
 | | Advanced graphics... | the sub-page | |
 | Advanced graphics | Lighting, Textures | Original / Enhanced (Modern at a percentage only; a later "AI" textures value goes after Enhanced) | graphics.lighting, graphics.textures |
 | | Renderer | GPU (Direct3D 11) / Software (CPU) - the fallback for other PCs | graphics.renderer |
