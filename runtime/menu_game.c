@@ -10,6 +10,7 @@
 #include "window_gpu.h"
 #include "sly_font.h"
 #include "hw.h"
+#include "prepare.h"
 
 /* the GPU renderer (not linked into every test program: weak, as in ps2_runtime.c) */
 extern int  gpu_hw_active(void) __attribute__((weak));
@@ -518,6 +519,9 @@ void menu_game_init(int headless) {
     h.closed = closed;
     h.tick = tick;
     h.quit = menu_game_quit;
+    h.prep_status = prepare_status;      /* (prepall) "Prepare all levels" */
+    h.prep_start = prepare_start;
+    h.prep_stop = prepare_stop;
     menu_set_host(&h);
     settings_on_apply(SET_APPLY_AUDIO, audio_applier);
     settings_on_apply(SET_APPLY_RENDERER, renderer_applier);

@@ -1166,6 +1166,77 @@ static void test_draw(void) {
     host_cw = 2560; host_ch = 1440;
 }
 
+/* (prepall) Graphics > "Prepare all levels": only under Reimagined, its status as the value, Start / Stop asked first */
+static menu_prep fake_prep = { MENU_PREP_IDLE, 0, 41, -1, 45, 172, 0 };
+static unsigned fake_prep_serial;
+static int fake_prep_starts, fake_prep_stops;
+static unsigned h_prep_status(menu_prep* p) { *p = fake_prep; return fake_prep_serial; }
+static void h_prep_start(void) { fake_prep_starts++; fake_prep.state = MENU_PREP_RUNNING; fake_prep_serial++; }
+static void h_prep_stop(void) { fake_prep_stops++; fake_prep.state = MENU_PREP_IDLE; fake_prep_serial++; }
+static void test_prepare(void) {
+    use_host();
+    menu_host h;
+    memset(&h, 0, sizeof h);
+    h.gpu_active = h_true; h.gpu_started = h_true; h.auto_scale_now = h_auto; h.output_size = h_out; h.display_size = h_disp;
+    h.window_mode = h_mode_now; h.set_window_mode = h_set_mode; h.set_client_size = h_set_size; h.request_open = h_req;
+    h.closed = h_closed; h.in_game = h_true; h.now_ms = h_now; h.quit = h_quit; h.display_modes = h_modes;
+    h.monitor_count = h_mon_count; h.monitor_info = h_mon_info;
+    h.prep_status = h_prep_status; h.prep_start = h_prep_start; h.prep_stop = h_prep_stop;
+    menu_set_host(&h);
+    settings_change_key("graphics", "look", SETTINGS_LOOK_FAITHFUL, 0);
+    settings_change_key("graphics", "textures", 1, 0);
+    menu_close();
+    menu_open();
+    LOCK(); set_page(MENU_PAGE_GRAPHICS); UNLOCK();
+    view();
+    CHECK(find_row(&V, MENU_ROW_PREPARE) < 0, "Faithful: no Prepare all levels row");
+    settings_change_key("graphics", "look", SETTINGS_LOOK_REIMAGINED, 0);
+    view();
+    int k = find_row(&V, MENU_ROW_PREPARE);
+    CHECK(k >= 0 && V.rows[k + 1].id == MENU_ROW_GFX_ADV && V.rows[k].enabled && !strcmp(V.rows[k].value, "Not started") &&
+          strstr(V.rows[k].desc, "About 45 min and 172 MB") && !strstr(V.rows[k].desc, "PS2"),
+          "Reimagined: the row before Advanced graphics ('%s' / '%s')", k >= 0 ? V.rows[k].value : "", k >= 0 ? V.rows[k].desc : "");
+    go(MENU_ROW_PREPARE);
+    uint32_t v0 = menu_version();
+    menu_nav_event(MENU_NAV_CONFIRM, MENU_DEV_KEYBOARD);
+    view();
+    CHECK(V.dialog == MENU_DLG_PREP_START && strstr(V.dlg_text, "45 min") && strstr(V.dlg_text, "172 MB") && !fake_prep_starts,
+          "Start asks first: '%s' / '%s'", V.dlg_title, V.dlg_text);
+    menu_nav_event(MENU_NAV_BACK, MENU_DEV_KEYBOARD);
+    view();
+    CHECK(V.dialog == MENU_DLG_NONE && !fake_prep_starts, "Cancel: not started");
+    menu_nav_event(MENU_NAV_CONFIRM, MENU_DEV_KEYBOARD);
+    menu_nav_event(MENU_NAV_CONFIRM, MENU_DEV_KEYBOARD);
+    fake_prep.levels_done = 12;
+    view();
+    k = find_row(&V, MENU_ROW_PREPARE);
+    CHECK(fake_prep_starts == 1 && V.dialog == MENU_DLG_NONE && !strcmp(V.rows[k].value, "Preparing: 12 of 41") && menu_version() != v0,
+          "Start: running, the value follows ('%s')", V.rows[k].value);
+    menu_nav_event(MENU_NAV_CONFIRM, MENU_DEV_KEYBOARD);
+    view();
+    CHECK(V.dialog == MENU_DLG_PREP_STOP && !strcmp(V.dlg_yes, "Stop") && !strcmp(V.dlg_no, "Keep going"), "Stop asks first");
+    menu_nav_event(MENU_NAV_BACK, MENU_DEV_KEYBOARD);        /* Keep going */
+    CHECK(!fake_prep_stops && fake_prep.state == MENU_PREP_RUNNING, "Keep going: still running");
+    menu_nav_event(MENU_NAV_CONFIRM, MENU_DEV_KEYBOARD);
+    menu_nav_event(MENU_NAV_CONFIRM, MENU_DEV_KEYBOARD);     /* Stop */
+    view();
+    k = find_row(&V, MENU_ROW_PREPARE);
+    CHECK(fake_prep_stops == 1 && !strcmp(V.rows[k].value, "12 of 41 ready"), "Stop: '%s'", V.rows[k].value);
+    fake_prep.state = MENU_PREP_DONE; fake_prep.levels_done = 41; fake_prep_serial++;
+    view();
+    k = find_row(&V, MENU_ROW_PREPARE);
+    CHECK(!V.rows[k].enabled && !strcmp(V.rows[k].value, "All 41 levels ready") && !V.rows[k].note[0], "done: '%s'", V.rows[k].value);
+    fake_prep.state = MENU_PREP_IDLE; fake_prep.levels_done = 3; fake_prep_serial++;
+    settings_change_key("graphics", "textures", 0, 0);
+    view();
+    k = find_row(&V, MENU_ROW_PREPARE);
+    CHECK(!V.rows[k].enabled && strstr(V.rows[k].note, "Enhanced textures"), "Original textures: '%s'", V.rows[k].note);
+    settings_change_key("graphics", "textures", 1, 0);
+    settings_change_key("graphics", "look", SETTINGS_LOOK_FAITHFUL, 0);
+    menu_close();
+    use_host();
+}
+
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--shots") && i + 1 < argc) shots_dir = argv[++i];
@@ -1198,6 +1269,7 @@ int main(int argc, char** argv) {
     test_font();
     test_persist();
     test_menu_nav();
+    test_prepare();
     test_draw();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

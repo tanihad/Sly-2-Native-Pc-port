@@ -51,6 +51,14 @@ void overlay_request_screenshot(void) {
 
 static double now_s(void);
 static int toast_active(void) { return now_s() * 1000.0 < (double)toast_until_ms; }
+static char toast_msg[48] = "Screenshot saved";   /* (prepall: any short notice; under `lock` while drawn) */
+/* a short notice at the bottom of the picture for ms milliseconds (any thread; "Screenshot saved", "All levels prepared") */
+void overlay_toast(const char* text, int ms) {
+    AcquireSRWLockExclusive(&lock);
+    snprintf(toast_msg, sizeof toast_msg, "%s", text ? text : "");
+    ReleaseSRWLockExclusive(&lock);
+    InterlockedExchange64(&toast_until_ms, (LONG64)(now_s() * 1000.0) + ms);
+}
 int overlay_wants_frames(void) { return menu_is_open() || toast_active(); }
 long overlay_draw_count(void) { return draws; }
 
@@ -377,9 +385,7 @@ static DWORD WINAPI shot_worker(LPVOID arg) {
         ok = 1;
     }
     fprintf(stderr, ok ? "[menu] screenshot %dx%d -> %s\n" : "[menu] screenshot %dx%d FAILED (%s)\n", j->w, j->h, shown);
-    if (ok && j->autop) {            /* the toast, from the next picture on */
-        InterlockedExchange64(&toast_until_ms, (LONG64)(now_s() * 1000.0) + 1500);
-    }
+    if (ok && j->autop) overlay_toast("Screenshot saved", 1500);   /* the toast, from the next picture on */
     free(j->px);
     free(j);
     return 0;
@@ -505,7 +511,7 @@ void overlay_d3d11_draw(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Rende
     int open = menu_is_open();
     double fps = fps_shown();
     int toast = toast_active();
-    menu_set_toast(toast ? "Screenshot saved" : NULL);
+    menu_set_toast(toast ? toast_msg : NULL);
     int n = glist.p && (open || fps >= 0 || toast) ? menu_build(&glist, w, h, now_s(), fps) : 0;
     dres* r = n ? res_get(dev) : NULL;
     if (r && atlas_upload(r)) {
