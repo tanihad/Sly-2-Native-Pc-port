@@ -3,8 +3,8 @@
 //   ps_taa_prep     (render resolution) the motion of every pixel: the moving entries' vectors (the motion-vector pass,
 //                   TAA_NOMV where none drew), else the camera's from the depth (picture position + depth -> ndc -> last
 //                   frame's clip through t_r); its 1 / w (disocclusion) and a class
-//   ps_taa_dilate   (render resolution) a pixel of an exact draw (no vector: outlines, particles) beside a moving entry
-//                   at the same depth takes that entry's motion - an outline moves with its character
+//   ps_taa_tiles    (8 x 8 tiles) where a moving entry is near; the resolve's taa_motion: a pixel of an exact draw (no
+//                   vector: outlines, particles) beside a moving entry at the same depth takes that entry's motion
 //   ps_taa_resolve  (output resolution) the picture sampled where this frame's jitter put the scene, with the history
 //                   reprojected by the motion (Catmull-Rom), clipped to the 3 x 3 neighbourhood's spread in YCoCg (mean
 //                   +- gamma sigma, inside its min / max), rejected where it left the picture or the surface behind it was
@@ -25,7 +25,8 @@ cbuffer taa_cb : register(b11) {
     float4 t_i;                          // (ndc, 1) . t_i = 1 / w
     float4 t_p;                          // the current frame's share (still), its share at 16 px / frame, clip gamma, sharpening
     float4 t_p2;                         // disocclusion tolerance, history valid, debug view, dilation tolerance
-    float4 t_p3;                         // the motion vectors were drawn, dilation on
+    float4 t_p3;                         // the motion vectors were drawn, dilation on, statistics on, current sample: 1 the
+                                         // scene where the jitter put it (Catmull-Rom), 0 the pixel as drawn
 };
 #define NOMV 20000.0                     // (gpu_taa.h TAA_NOMV = 30000: no moving entry drew this sample)
 
@@ -86,9 +87,11 @@ float4 ps_taa_tiles(float4 pos : SV_Position) : SV_Target {
     return float4(0, 0, 0, 0);
 }
 Texture2D<float4> t_tiles : register(t47);
-float4 ps_taa_dilate(float4 pos : SV_Position) : SV_Target {
-    int2 P = int2(pos.xy);
-    float4 c = t_prep.Load(int3(P, 0));
+// the motion of render pixel P (t: this frame's prep): an exact draw's pixel (no vector of its own: outlines, particles)
+// beside a moving entry at its depth (within t_p2.w) takes that entry's motion - an outline moves with its character;
+// only in tiles with a moving entry near (ps_taa_tiles)
+float4 taa_motion(Texture2D<float4> t, int2 P) {
+    float4 c = t.Load(int3(P, 0));
     if (c.w > 0.75 || t_p3.y < 0.5 || t_p3.x < 0.5) return c;
     if (t_tiles.Load(int3(P >> 3, 0)).x < 0.5) return c;   // (no moving entry near)
     int2 mx = int2(t_ren.xy) - 1;
@@ -99,7 +102,7 @@ float4 ps_taa_dilate(float4 pos : SV_Position) : SV_Target {
     int rmax = (int)clamp(ceil(4.0 * t_map.x), 1.0, 6.0);   // (4 picture pixels: the outlines' width at 1440p)
     [loop] for (int r = 1; r <= rmax && !found; r++)
         [unroll] for (int k = 0; k < 8; k++) {
-            float4 nb = t_prep.Load(int3(clamp(P + dirs[k] * r, int2(0, 0), mx), 0));
+            float4 nb = t.Load(int3(clamp(P + dirs[k] * r, int2(0, 0), mx), 0));
             if (nb.w < 0.75) continue;
             float rel = abs(nb.z - c.z) / max(abs(c.z), 1e-20);
             if (rel < best) { best = rel; bm = nb; found = true; }
@@ -107,7 +110,6 @@ float4 ps_taa_dilate(float4 pos : SV_Position) : SV_Target {
     if (found) return float4(bm.xy, c.z, 0.9);
     return c;
 }
-
 // ---- resolve --------------------------------------------------------------------------------------------------------
 Texture2D<float4> t_pic : register(t42);
 Texture2D<float4> t_hist : register(t43);
@@ -148,16 +150,17 @@ float3 taa_clip(float3 p, float3 lo, float3 hi) {   // towards the box's centre,
 float4 ps_taa_resolve(float4 pos : SV_Position) : SV_Target {
     int2 P = int2(pos.xy), mx = int2(t_out.xy) - 1, rmx = int2(t_ren.xy) - 1;
     int2 R = clamp(int2(pos.xy * t_map.xy), int2(0, 0), rmx);
-    float4 own = t_mot.Load(int3(R, 0));
+    float4 own = taa_motion(t_mot, R);
     float4 m = own;
-    [unroll] for (int j = -1; j <= 1; j++)          // (the motion of the closest render pixel around: edges follow the front)
-        [unroll] for (int i = -1; i <= 1; i++) {
-            float4 nb = t_mot.Load(int3(clamp(R + int2(i, j), int2(0, 0), rmx), 0));
-            if (nb.z > m.z && nb.w > 0.1) m = nb;
-        }
+    static const int2 cross4[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+    [unroll] for (int j = 0; j < 4; j++) {          // (the motion of the closest render pixel around: edges follow the front)
+        float4 nb = t_mot.Load(int3(clamp(R + cross4[j], int2(0, 0), rmx), 0));
+        if (nb.z > m.z && nb.w > 0.1) m = nb;
+    }
     float2 mvp = m.xy * t_map.zw;                   // picture pixels
     float2 q = pos.xy - mvp;                        // where this was last frame
-    float3 cur = taa_cr(t_pic, (pos.xy + t_jit.zw) * t_out.zw);   // (the scene at this pixel: the jitter undone)
+    float3 cur = t_p3.w > 0.5 ? taa_cr(t_pic, (pos.xy + t_jit.zw) * t_out.zw)   // (the scene at this pixel: the jitter undone)
+                              : t_pic.Load(int3(P, 0)).rgb;                // (the pixel as drawn: sharper, jittered)
     float3 cy = taa_ycc(cur);
     float3 m1 = 0.0, m2 = 0.0, mn = 1e9, mxc = -1e9;
     [unroll] for (int y = -1; y <= 1; y++)
@@ -222,7 +225,7 @@ float4 ps_taa_sharpen(float4 pos : SV_Position) : SV_Target {
     float3 h = t_hist.Load(int3(clamp(P + int2(0, 1), int2(0, 0), mx), 0)).rgb;
     float3 mn = min(min(min(b, d), min(f, h)), e), mxc = max(max(max(b, d), max(f, h)), e);
     float3 amp = sqrt(saturate(min(mn, 1.0 - mxc) / max(mxc, 1e-5)));
-    float3 w = amp * (-1.0 / lerp(8.0, 5.0, saturate(t_p.w)));
+    float3 w = amp * (-1.0 / lerp(8.0, 4.0, saturate(t_p.w)));
     float3 o = (e + (b + d + f + h) * w) / (1.0 + 4.0 * w);
     return float4(saturate(o), 1.0);
 }

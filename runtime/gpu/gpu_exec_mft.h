@@ -151,6 +151,8 @@ static void taa_frame_begin(int has_r2);
 static void taa_jit_pic(float* jx, float* jy);
 static int taa_owns_sharpen(void);
 static void taa_post(void);
+static int taa_nomsaa(void);
+static int taa_scale(void);
 static void mft_release(void) {
     taa_release();
     light_release();
@@ -1266,6 +1268,8 @@ static int mft_plan_ops(const gpu_front_frame_data* fd) {
     if (gw > lw) gw = lw;
     if (gh > lh) gh = lh;
     int pct = (int)mcf_pct, n = (int)mcf_msaa;
+    if (n > 1 && taa_nomsaa()) n = 1;    /* (upscale, measurements: PS2_TAA_NOMSAA=1) */
+    if (taa_scale()) pct = taa_scale();  /* (upscale, measurements: PS2_TAA_SCALE=<%>) */
     if (n > 1) {
         UINT q1 = 0, q2 = 0;
         if (FAILED(ID3D11Device_CheckMultisampleQualityLevels(gpu_rt.dev, DXGI_FORMAT_R8G8B8A8_UNORM, (UINT)n, &q1)) || !q1 ||

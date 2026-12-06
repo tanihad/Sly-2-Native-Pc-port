@@ -418,6 +418,5 @@ vs_taa              taa.hlsl            vs_taa            vs_5_0
 ps_taa_prep1        taa.hlsl            ps_taa_prep       ps_5_0    MS=1
 ps_taa_prep0        taa.hlsl            ps_taa_prep       ps_5_0    MS=0
 ps_taa_tiles        taa.hlsl            ps_taa_tiles      ps_5_0
-ps_taa_dilate       taa.hlsl            ps_taa_dilate     ps_5_0
 ps_taa_resolve      taa.hlsl            ps_taa_resolve    ps_5_0
 ps_taa_sharpen      taa.hlsl            ps_taa_sharpen    ps_5_0

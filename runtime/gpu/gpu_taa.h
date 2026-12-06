@@ -9,7 +9,8 @@
  *   motion   the motion-vector pass draws only the entries that move against the world (characters, props, the camera's
  *            own matrix excluded: taa_camera), the rest gets the camera's motion from its depth (ps_taa_prep: picture
  *            position + depth -> ndc -> the previous world x clip). Pixels of exact draws next to a moving object at its
- *            depth (its outlines) take that object's motion (ps_taa_dilate).
+ *            depth (its outlines) take that object's motion (taa.hlsl taa_motion, in 8 x 8 tiles with a
+ *            moving entry near: ps_taa_tiles).
  *   resolve  at the resolve point, after the Enhanced / Reimagined post pass (their histories see the jitter through
  *            their picture -> ndc mappings: taa_jit_pic) and before the HUD: the picture (sampled where the frame's jitter
  *            put the scene) with the reprojected history, clipped to the 3 x 3 neighbourhood's colour spread (YCoCg,
@@ -28,7 +29,7 @@ static volatile LONG acf_taa = 0;         /* graphics.taa (gfx.c); 0 until the s
 void gpu_taa_config(int on) { InterlockedExchange(&acf_taa, on ? 1 : 0); }
 
 static struct {
-    int env, env_on, jlines, dilate, mvall, dbg, log;
+    int env, env_on, jlines, dilate, mvall, dbg, log, dejit;
     float alpha, alpha_mv, gamma, sharp, dis_tol, dil_tol;
     /* this frame */
     int on;                              /* the modern frame is jittered and resolved */
@@ -47,9 +48,9 @@ static struct {
     uint32_t cam_serial;
     int mv_ok;                           /* this frame's motion-vector surface was drawn for TAA (cleared to TAA_NOMV) */
     /* resources */
-    ID3D11Texture2D *prep, *mot[2], *hist[2], *tiles;
-    ID3D11RenderTargetView *prep_rtv, *mot_rtv[2], *hist_rtv[2], *tiles_rtv;
-    ID3D11ShaderResourceView *prep_srv, *mot_srv[2], *hist_srv[2], *tiles_srv;
+    ID3D11Texture2D *prep[2], *hist[2], *tiles;   /* (prep: this frame's motion / 1 / w and last frame's) */
+    ID3D11RenderTargetView *prep_rtv[2], *hist_rtv[2], *tiles_rtv;
+    ID3D11ShaderResourceView *prep_srv[2], *hist_srv[2], *tiles_srv;
     uint64_t kept_frame;                 /* TA.kept at the last resolve: moving entries drawn since (the dilation's tiles) */
     int rw, rh, ow, oh, cur, hist_ok;
     uint32_t r2f, last_r2f;              /* modern frames that drew 3D; at the last resolve (a gap: the history is stale) */
@@ -74,6 +75,7 @@ static void taa_env(void) {
     e = getenv("PS2_TAA_JLINES"); TA.jlines = e && *e == '1';
     e = getenv("PS2_TAA_DILATE"); TA.dilate = !(e && *e == '0');
     e = getenv("PS2_TAA_MVALL"); TA.mvall = e && *e == '1';
+    e = getenv("PS2_TAA_DEJIT"); TA.dejit = !(e && *e == '0');   /* (0: the current frame's pixel as drawn, not re-sampled) */
     e = getenv("PS2_TAA_DBG"); TA.dbg = e && *e ? atoi(e) : 0;
     e = getenv("PS2_TAA_LOG"); TA.log = e && *e ? atoi(e) : 0;
     e = getenv("PS2_TAA_STATS"); TA.stats = e && *e == '1';
@@ -89,12 +91,25 @@ static int taa_enabled(void) {
     int on = TA.env_on >= 0 ? TA.env_on : acf_taa > 0;
     return on && r8p_on(R8P_TAA);
 }
+/* (measurements) PS2_TAA_NOMSAA=1: frames with TAA draw without MSAA - with the in-run A/B, MSAA alone in A phases against
+ * TAA alone in B phases (mft_plan) */
+static int taa_nomsaa(void) {
+    static int v = -1;
+    if (v < 0) { const char* e = getenv("PS2_TAA_NOMSAA"); v = e && *e == '1'; }
+    return v && taa_enabled();
+}
+/* (measurements) PS2_TAA_SCALE=<%>: frames with TAA draw at that render scale - with the in-run A/B the settings' frames
+ * (A) against temporal upscaling (B) in one run, e.g. 100 % MSAA 2x against 67 % + TAA (mft_plan) */
+static int taa_scale(void) {
+    static int v = -1;
+    if (v < 0) { const char* e = getenv("PS2_TAA_SCALE"); v = e && *e ? atoi(e) : 0; if (v < 25 || v > 200) v = 0; }
+    return v && taa_enabled() ? v : 0;
+}
 
 static void taa_release(void) {
-    GPU_RELEASE(TA.prep_rtv); GPU_RELEASE(TA.prep_srv); GPU_RELEASE(TA.prep);
     GPU_RELEASE(TA.tiles_rtv); GPU_RELEASE(TA.tiles_srv); GPU_RELEASE(TA.tiles);
     for (int i = 0; i < 2; i++) {
-        GPU_RELEASE(TA.mot_rtv[i]); GPU_RELEASE(TA.mot_srv[i]); GPU_RELEASE(TA.mot[i]);
+        GPU_RELEASE(TA.prep_rtv[i]); GPU_RELEASE(TA.prep_srv[i]); GPU_RELEASE(TA.prep[i]);
         GPU_RELEASE(TA.hist_rtv[i]); GPU_RELEASE(TA.hist_srv[i]); GPU_RELEASE(TA.hist[i]);
     }
     GPU_RELEASE(TA.cb);
@@ -113,14 +128,14 @@ static int taa_tex(ID3D11Texture2D** t, ID3D11RenderTargetView** rtv, ID3D11Shad
     return 1;
 }
 static int taa_ensure(int rw, int rh, int ow, int oh) {
-    if (TA.prep && TA.rw == rw && TA.rh == rh && TA.ow == ow && TA.oh == oh) return 1;
+    if (TA.prep[0] && TA.rw == rw && TA.rh == rh && TA.ow == ow && TA.oh == oh) return 1;
     ID3D11Buffer* cb = TA.cb;
     TA.cb = NULL;
     taa_release();
     TA.cb = cb;
-    int ok = taa_tex(&TA.prep, &TA.prep_rtv, &TA.prep_srv, rw, rh) && taa_tex(&TA.tiles, &TA.tiles_rtv, &TA.tiles_srv, (rw + 7) / 8, (rh + 7) / 8);
+    int ok = taa_tex(&TA.tiles, &TA.tiles_rtv, &TA.tiles_srv, (rw + 7) / 8, (rh + 7) / 8);
     for (int i = 0; i < 2 && ok; i++)
-        ok = taa_tex(&TA.mot[i], &TA.mot_rtv[i], &TA.mot_srv[i], rw, rh) && taa_tex(&TA.hist[i], &TA.hist_rtv[i], &TA.hist_srv[i], ow, oh);
+        ok = taa_tex(&TA.prep[i], &TA.prep_rtv[i], &TA.prep_srv[i], rw, rh) && taa_tex(&TA.hist[i], &TA.hist_rtv[i], &TA.hist_srv[i], ow, oh);
     if (!ok) { taa_release(); return 0; }
     TA.rw = rw; TA.rh = rh; TA.ow = ow; TA.oh = oh;
     TA.hist_ok = 0;
@@ -315,6 +330,7 @@ static void taa_post(void) {
         if (!TA.st_uav || !TA.st_rd) TA.stats = 0;
     }
     t_p3[2] = TA.stats ? 1.0f : 0.0f;
+    t_p3[3] = TA.dejit ? 1.0f : 0.0f;
     ID3D11DeviceContext_UpdateSubresource(gpu_rt.ctx, (ID3D11Resource*)TA.cb, 0, NULL, k, 0, 0);
     unbind_all();
     ID3D11Buffer* b = TA.cb;
@@ -328,19 +344,16 @@ static void taa_post(void) {
     int ms = z->n > 1 && !z->alias;
     /* 1. the motion per render pixel: the moving entries' vectors, the camera's from the depth elsewhere */
     lt_srv(40, have_mv ? M.mv_srv : NULL); lt_srv(41, z->srv);
-    lt_pass(TA.prep_rtv, c->w, c->h, ms ? GPU_SH_ps_taa_prep1 : GPU_SH_ps_taa_prep0, off);
+    lt_pass(TA.prep_rtv[nx], c->w, c->h, ms ? GPU_SH_ps_taa_prep1 : GPU_SH_ps_taa_prep0, off);
     taa_unbind();
     /* 2. exact draws beside a moving object at its depth (its outlines) move with it */
     if (t_p3[1] > 0.0f) {                /* (8 x 8 tiles with a moving entry near: the dilation looks only there) */
-        lt_srv(46, TA.prep_srv);
+        lt_srv(46, TA.prep_srv[nx]);
         lt_pass(TA.tiles_rtv, (c->w + 7) / 8, (c->h + 7) / 8, GPU_SH_ps_taa_tiles, off);
         taa_unbind();
     }
-    lt_srv(46, TA.prep_srv); lt_srv(47, TA.tiles_srv);
-    lt_pass(TA.mot_rtv[nx], c->w, c->h, GPU_SH_ps_taa_dilate, off);
-    taa_unbind();
     /* 3. the resolve into the new history */
-    lt_srv(42, c->psrv); lt_srv(43, TA.hist_srv[TA.cur]); lt_srv(44, TA.mot_srv[nx]); lt_srv(45, TA.mot_srv[TA.cur]);
+    lt_srv(42, c->psrv); lt_srv(43, TA.hist_srv[TA.cur]); lt_srv(44, TA.prep_srv[nx]); lt_srv(45, TA.prep_srv[TA.cur]); lt_srv(47, TA.tiles_srv);
     if (TA.stats) {                      /* (the counters beside the target) */
         ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(gpu_rt.ctx, 1, &TA.hist_rtv[nx], NULL, 1, 1, &TA.st_uav, NULL);
         set_viewport(c->pw, c->ph);
