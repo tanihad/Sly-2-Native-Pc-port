@@ -40,6 +40,7 @@ elseif ($Shot -eq 'orbit') { $scene = 'ep1_hub'; $pad = "+2000:cross:6,+1000:lup
 else { $scene = 'ep2_hub'; $pad = "+2000:cross:6,+1000:lup:400,+0:lleft:200,+50:dump:$Frames,+350:lup:600" }
 $ex = if ($Mode -eq 'cost') { "PS2_LIGHT=;PS2_LIGHT_LOG=;PS2_DUMP_FROM=99999999;PS2_DUMP_TO=0;PS2_TAA_LOG=1;PS2_GPU_AB_R8=$Mask" } else { "PS2_LIGHT=;PS2_LIGHT_LOG=;PS2_DUMP_BMP=1;PS2_DUMP_WAIT=1;PS2_TEX_SWAPLOG=1;PS2_DUMP_FROM=script;PS2_DUMP_TO=0;PS2_FRAME_DT_FIXED=1;PS2_TAA_LOG=1;PS2_REIM_LOG=1" }
 if ($Mode -eq 'ab') { $ex += ";PS2_GPU_AB_R8=65536;PS2_GPU_AB_LOG=1" }
+if ($Mode -ne 'dump') { $ex += ";PS2_TAA=1" }   # (TAA on: the A/B bit turns it off in A phases; -Extra may override)
 if ($Extra) { $ex += ";$Extra" }
 if ($Exe) { $env:M9_GAME_EXE = $Exe }
 $la = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'light_shots.ps1'), '-Scene', $scene, '-At', '1', '-Frames', '1',
