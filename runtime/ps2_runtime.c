@@ -12,6 +12,7 @@
 #include "gpu/gpu.h"
 #include "gfx_async.h"
 #include "movie_layer.h"
+#include "prepare.h"
 /* The GPU renderer (runtime/gpu) is linked into the game (scripts/build_game.py) but not into every test
  * program built from the runtime's C files (tests/run_tests.py): weak references, NULL when it is absent. */
 #define GPU_WEAK __attribute__((weak))
@@ -1287,6 +1288,7 @@ int main(int argc, char** argv) {
     }
     if (gs_async()) gfx_async_init();                    /* (pc-fps2) the VIF1 DMA chain on its own thread (gfx_async.h) */
     menu_game_init(headless);                            /* (pc-menu) the Options menu: runtime/menu_game.c */
+    prepare_init(headless);                              /* (prepall) "Prepare all levels": runtime/prepare.c */
 
     static ps2_ctx init;
     init.r[29].sd[0] = (int32_t)(PS2_RAM_SIZE - 0x10);   /* provisional stack until SetupThread */

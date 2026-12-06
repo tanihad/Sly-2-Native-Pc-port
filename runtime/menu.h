@@ -58,6 +58,20 @@ typedef struct {
     int changed;                         /* (menu) a staged change, not applied yet (marked) */
 } menu_row;
 
+/* (prepall) "Prepare all levels" as the menu shows it (runtime/prepare.c fills it) */
+enum { MENU_PREP_NONE,                   /* not available (no host, software renderer) */
+       MENU_PREP_IDLE,                   /* not started, or stopped: levels_done of levels_total ready */
+       MENU_PREP_RUNNING,                /* preparing */
+       MENU_PREP_DONE };                 /* every level ready */
+typedef struct {
+    int state;                           /* MENU_PREP_* */
+    int levels_done, levels_total;
+    int textures_left;                   /* textures still to build (-1 unknown) */
+    int minutes;                         /* the time still needed (estimate) */
+    int mb;                              /* the disk space still needed (estimate) */
+    int disk_low;                        /* not enough free disk space to start */
+} menu_prep;
+
 /* What the menu needs from the rest of the game (menu_host.c in the game; a fake in the unit test). Any member may
  * be NULL (a sensible default is used). */
 typedef struct {
@@ -80,11 +94,17 @@ typedef struct {
     int  (*display_modes)(int* wh, int max);   /* the game monitor's resolutions (w << 16 | h, largest first) */
     void (*quit)(void);                  /* Quit to desktop confirmed: shut down cleanly (menu_game.c) */
     unsigned long long (*now_ms)(void);  /* a millisecond clock (NULL: GetTickCount64; the tests' fake clock) */
+    /* (prepall) "Prepare all levels" (runtime/prepare.c): the status (returns a serial that changes with it: the picture is
+     * redrawn), start, stop */
+    unsigned (*prep_status)(menu_prep* p);
+    void (*prep_start)(void);
+    void (*prep_stop)(void);
 } menu_host;
 void menu_set_host(const menu_host* h);
 
 /* (pc-polish) dialogs over the menu (menu_view.dialog) */
-enum { MENU_DLG_NONE, MENU_DLG_RESET, MENU_DLG_QUIT, MENU_DLG_KEEP, MENU_DLG_PENDING };
+enum { MENU_DLG_NONE, MENU_DLG_RESET, MENU_DLG_QUIT, MENU_DLG_KEEP, MENU_DLG_PENDING,
+       MENU_DLG_PREP_START, MENU_DLG_PREP_STOP };   /* (prepall) "Prepare all levels?" / "Stop preparing?" */
 #define MENU_KEEP_SECONDS 15             /* "Keep these display settings?" reverts after this long */
 /* Quit to desktop: the confirmation (Confirm quits through host.quit, Back cancels). With the menu closed it opens alone
  * over the game (the pause menu's "Quit to Desktop", the title menu's, the window's close button); 1 if shown. */
@@ -215,6 +235,7 @@ enum {
     /* (hdr) Display > HDR, HDR brightness, HDR peak brightness: [display] hdr, hdr_paper_white, hdr_peak */
     MENU_ROW_HDR, MENU_ROW_HDR_PAPER, MENU_ROW_HDR_PEAK,
     MENU_ROW_INTRO,                      /* (fastload) Display > Start-up intro: [game] intro (Skip / Show) */
+    MENU_ROW_PREPARE,                    /* (prepall) Graphics > Prepare all levels (Reimagined): an action with a status */
     MENU_ROW_BIND0 = 100,                /* binding rows: MENU_ROW_BIND0 + action */
     MENU_ROW_BIND_RESET = 99,
 };

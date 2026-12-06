@@ -47,13 +47,15 @@ typedef struct {
     uint8_t bad, pre, waiters, gen;      /* (tex-prebuild) bad file; a preload (no entry waits); entries wait (ES_AILOAD);
                                           * a generation (a loader's result for an item reset meanwhile is dropped) */
     uint8_t alias;                       /* (tex-opt) its cache file is the other alpha-test key's (ra_file_of) */
+    uint8_t xp, psrc;                    /* (prepall) census: dealt with (exported, or cached); a prepared source being built */
     uint16_t tiles, left;                /* tiles of the texture, not yet through the net */
     int32_t reg;                         /* upload region (index) or -1 */
     uint32_t* rgba;                      /* (worker: a decoded cache file) */
     uint32_t rw, rh;
 } ra_item;
 typedef struct { int32_t item; uint16_t tx, ty, cw, ch, pw, ph; float* px; } ra_tile;   /* px: r, g, b (0..1), a (0..255) planes */
-enum { RJ_INIT = 1, RJ_PREP, RJ_SAVE, RJ_LOAD, RJ_MANI };   /* (RJ_MANI: write a level's list - tex-prebuild) */
+enum { RJ_INIT = 1, RJ_PREP, RJ_SAVE, RJ_LOAD, RJ_MANI,   /* (RJ_MANI: write a level's list - tex-prebuild) */
+       RJ_EXPORT, RJ_PSRC, RJ_PLIST, RJ_PDEL };          /* (prepall: write a source; read one for the net; list them; delete one) */
 typedef struct { int type; int32_t item; uint32_t* data; uint32_t w, h; uint8_t flags, opaque; } ra_job;
 
 static struct {
@@ -131,6 +133,34 @@ static struct {
                                           * cached images' builds: their own rate - no upscale, so cheaper than Enhanced's) */
     uint64_t n_direct, n_pre_q, n_pre_built, n_pre_noslot, n_defer, n_defer_done, n_timeout, n_lfail, n_new;
 } RQ = { .on = -1 };
+
+/* (prepall) "Prepare all levels" (notes/ai-textures.md "Prepare all levels"; runtime/prepare.c drives both halves):
+ *   export  the census process (PS2_AI_EXPORT=1; no net, no cached images loaded): every texture it shows that has no
+ *           cache file gets its source texels written as <cache>\prepare\src\<key>.src ("SLYAIS01", lw, lh, flags, ref,
+ *           then the GS words; read back exactly as for the net; textures the net would exclude are skipped). Its level
+ *           lists are written as usual (merged with the player's), never levels\last.bin.
+ *   build   the player's game (gpu_prep_build(1)): those sources are fed to its own net, a texture or two at a time, from
+ *           a tile queue of their own that only runs when the game's own queue is empty - the same per-frame GPU budget
+ *           as any texture built while playing; the cache file is written as usual (key and format unchanged) and the
+ *           source deleted. Nothing of this runs otherwise. */
+#define RX_PQ 64                         /* prepared tiles of sources (2 textures of 256 x 256 = 8) */
+#define RX_FLY 2                         /* sources in flight */
+static struct {
+    int on;                              /* export mode (-1: not read yet) */
+    volatile LONG pending;               /* exports queued for the worker, not written yet */
+    volatile LONG flush_req, lists_written;
+    volatile LONG n_export, n_skip, n_excl;
+    /* build (the player's game) */
+    volatile LONG build, waiting, n_built, n_bexcl, n_bfail;
+    volatile LONG listing;               /* a listing job is queued (the list below belongs to the worker meanwhile) */
+    uint64_t* list; uint32_t nlist, ilist; ULONGLONG list_t;
+    int32_t fly[RX_FLY]; uint32_t nfly;
+    ra_tile pq[RX_PQ]; uint32_t pn;      /* (under RA.cs, as RA.tq) */
+} RX = { .on = -1 };
+static int rx_export(void) {
+    if (RX.on < 0) { const char* e = getenv("PS2_AI_EXPORT"); RX.on = e && *e == '1'; }
+    return RX.on;
+}
 
 /* (tex-prebuild) PS2_AI_POPLOG=1: what the player sees of the AI images (notes/reimagined.md "Ready before first
  * sight"). The level (the game's widCurrent, read from EE memory), the first frame with 3D art after a level change
@@ -222,7 +252,7 @@ static int ra_cfg(void) {
         const char* e = getenv("PS2_TEX_AI");
         RA.env_on = e && *e ? *e != '0' : -1;
         e = getenv("PS2_AI_LOG"); RA.log = e && *e == '1';
-        e = getenv("PS2_AI_NET"); RA.net_env = !(e && *e == '0');
+        e = getenv("PS2_AI_NET"); RA.net_env = !(e && *e == '0') && !rx_export();   /* (prepall: the census builds nothing) */
         e = getenv("PS2_TEX_NRM"); RA.nrm_env = !(e && *e == '0');
         RA.pad = (int)et_envf("PS2_AI_PAD", 12.0f);
         if (RA.pad < 4) RA.pad = 4;
@@ -697,7 +727,12 @@ static void ra_path(uint64_t h, int png, wchar_t* out, size_t cap) {
 static void ra_push(ra_job j) {
     EnterCriticalSection(&RA.cs);
     if (RA.jh - RA.jt < RA_JOBQ) RA.jq[RA.jh++ % RA_JOBQ] = j;
-    else { free(j.data); if (j.item >= 0 && RA.it) RA.it[j.item].st = RI_FAIL; }
+    else {
+        free(j.data);
+        if (j.item >= 0 && RA.it && j.type != RJ_PDEL) RA.it[j.item].st = j.type == RJ_EXPORT || j.type == RJ_PSRC ? RI_NONE : RI_FAIL;
+        if (j.type == RJ_EXPORT) { InterlockedDecrement(&RX.pending); RA.it[j.item].xp = 0; }   /* (prepall: asked again later) */
+        if (j.type == RJ_PLIST) InterlockedExchange(&RX.listing, 0);
+    }
     LeaveCriticalSection(&RA.cs);
     SetEvent(RA.ev);
 }
@@ -802,17 +837,42 @@ static int ra_tiles_axis(const float* L, int w, int h, int axis) {   /* (ai_text
 }
 static int ra_idx(int i, int n, int wrap) { return wrap ? ((i % n) + n) % n : i < 0 ? 0 : i >= n ? n - 1 : i; }
 
+/* the source (GS words) is one the net leaves to Enhanced (1). Soft alpha (glows, smoke, snow flakes, light shafts): the net
+ * turns soft blobs into rings. Small sprites (<= 32 texels, transparent all along the border: snow flakes, bubbles, orbs):
+ * drawn blended over the scene, the net's crisp rim reads as a ring. (prepall: also the census' test before an export) */
+static int ra_excluded_src(const uint32_t* s, int w, int h) {
+    int n = w * h, opaque = 1, nsoft = 0;
+    double ms = 0, ms2 = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t a = (s[i] >> 24) * 255u / 128u;
+        if (a > 255) a = 255;
+        if (a < 250) opaque = 0;
+        if (a > 8 && a < 247) { nsoft++; ms += a; ms2 += (double)a * a; }
+    }
+    double sd = nsoft ? sqrt(fmax(0.0, ms2 / nsoft - (ms / nsoft) * (ms / nsoft))) : 0.0;
+    if (!opaque && nsoft > n / 5 && sd > 10.0) return 1;
+    if (!opaque && w <= 32 && h <= 32) {
+        int edge = 0;
+#define RA_AOK(i) ((((s[i] >> 24) * 255u / 128u) > 255u ? 255u : (s[i] >> 24) * 255u / 128u) >= 8u)
+        for (int x = 0; x < w; x++) edge |= RA_AOK(x) || RA_AOK((h - 1) * w + x);
+        for (int y = 0; y < h; y++) edge |= RA_AOK(y * w) || RA_AOK(y * w + w - 1);
+#undef RA_AOK
+        if (!edge) return 1;
+    }
+    return 0;
+}
+
 /* the source (GS words) -> tiles queued for the net; or the item excluded */
 static void ra_prep(ra_job* j) {
     ra_item* it = &RA.it[j->item];
     int w = (int)j->w, h = (int)j->h, n = w * h;
     const uint32_t* s = j->data;
+    if (ra_excluded_src(s, w, h)) { it->st = RI_EXCL; RA.n_excl++; return; }
     float* pl = malloc((size_t)n * 5 * sizeof(float));   /* r, g, b (0..255), alpha (0..255), luminance */
     uint8_t* known = malloc((size_t)n);
     if (!pl || !known) { free(pl); free(known); it->st = RI_FAIL; return; }
     float *R = pl, *G = pl + n, *B = pl + 2 * n, *A = pl + 3 * n, *L = pl + 4 * n;
-    int opaque = 1, nmid = 0, nsoft = 0, amin = 255, amax = 0, nk = 0;
-    double ms = 0, ms2 = 0;
+    int opaque = 1, nmid = 0, amin = 255, amax = 0, nk = 0;
     for (int i = 0; i < n; i++) {
         uint32_t v = s[i], a = (v >> 24) * 255u / 128u;
         if (a > 255) a = 255;
@@ -821,20 +881,8 @@ static void ra_prep(ra_job* j) {
         nk += known[i];
         if (a < 250) opaque = 0;
         if (a > 16 && a < 239) nmid++;
-        if (a > 8 && a < 247) { nsoft++; ms += a; ms2 += (double)a * a; }
         if ((int)a < amin) amin = (int)a;
         if ((int)a > amax) amax = (int)a;
-    }
-    /* soft alpha (glows, smoke, snow flakes, light shafts): the net turns soft blobs into rings - Enhanced keeps them */
-    double sd = nsoft ? sqrt(fmax(0.0, ms2 / nsoft - (ms / nsoft) * (ms / nsoft))) : 0.0;
-    if (!opaque && nsoft > n / 5 && sd > 10.0) { it->st = RI_EXCL; RA.n_excl++; free(pl); free(known); return; }
-    /* small sprites (<= 32 texels, transparent all along the border: snow flakes, bubbles, orbs): drawn blended over the
-     * scene, the net's crisp rim reads as a ring - Enhanced keeps them soft */
-    if (!opaque && w <= 32 && h <= 32) {
-        int edge = 0;
-        for (int x = 0; x < w; x++) edge |= A[x] >= 8 || A[(h - 1) * w + x] >= 8;
-        for (int y = 0; y < h; y++) edge |= A[y * w] >= 8 || A[y * w + w - 1] >= 8;
-        if (!edge) { it->st = RI_EXCL; RA.n_excl++; free(pl); free(known); return; }
     }
     it->opaque = (uint8_t)opaque;
     it->cut = (uint8_t)(!opaque && nmid < n / 10 && amin < 128 && amax >= 128);
@@ -891,13 +939,15 @@ static void ra_prep(ra_job* j) {
         }
     free(pl); free(known);
     EnterCriticalSection(&RA.cs);
-    if (RA.tn + (uint32_t)nt > RA_MAXT) {
+    ra_tile* q = it->psrc ? RX.pq : RA.tq;   /* (prepall: a prepared source's tiles wait behind the game's own) */
+    uint32_t* qn = it->psrc ? &RX.pn : &RA.tn;
+    if (*qn + (uint32_t)nt > (it->psrc ? RX_PQ : RA_MAXT)) {
         LeaveCriticalSection(&RA.cs);
         for (int k = 0; k < nt; k++) free(tl[k].px);
-        it->st = RI_WANT;                /* (full: prepared again later) */
+        it->st = it->psrc ? RI_NONE : RI_WANT;   /* (full: prepared again later; a source: fed again) */
         return;
     }
-    for (int k = 0; k < nt; k++) RA.tq[RA.tn++] = tl[k];
+    for (int k = 0; k < nt; k++) q[(*qn)++] = tl[k];
     it->tiles = it->left = (uint16_t)nt;
     it->st = RI_TILES;
     LeaveCriticalSection(&RA.cs);
@@ -913,7 +963,7 @@ static int ra_save(IWICImagingFactory* f, ra_job* j, const ra_item* it) {
     int png = !j->opaque;
     wchar_t path[700], tmp[720];
     ra_path(it->hash, png, path, 700);
-    _snwprintf(tmp, 720, L"%ls.tmp", path);
+    _snwprintf(tmp, 720, L"%ls.%lu.tmp", path, (unsigned long)GetCurrentProcessId());   /* (prepall: two processes may write) */
     tmp[719] = 0;
     uint32_t w = j->w, h = j->h, bpp = png ? 4u : 3u;
     uint8_t* px = malloc((size_t)w * h * bpp);
@@ -961,9 +1011,11 @@ static int ra_save(IWICImagingFactory* f, ra_job* j, const ra_item* it) {
 
 /* ---- (tex-prebuild) level lists and the loader threads ------------------------------------------------------------------- */
 static void ra_level_path(uint32_t world, wchar_t* out, size_t cap, int tmp) {
-    _snwprintf(out, cap, L"%ls\\levels\\w%u.bin%ls", RA.dir, world, tmp ? L".tmp" : L"");
+    if (tmp) _snwprintf(out, cap, L"%ls\\levels\\w%u.bin.%lu.tmp", RA.dir, world, (unsigned long)GetCurrentProcessId());   /* (prepall) */
+    else _snwprintf(out, cap, L"%ls\\levels\\w%u.bin", RA.dir, world);
     out[cap - 1] = 0;
 }
+static ra_rec* ra_level_read(uint32_t world, uint32_t* n);
 /* (worker, RJ_MANI) a level's list: "SLYAIL01", count, records (ra_rec); .tmp + rename */
 static void ra_level_write(uint32_t world, const ra_rec* r, uint32_t n) {
     wchar_t dir[640], path[700], tmp[700];
@@ -979,9 +1031,38 @@ static void ra_level_write(uint32_t world, const ra_rec* r, uint32_t n) {
     }
     ra_level_path(world, path, 700, 0);
     ra_level_path(world, tmp, 700, 1);
+    /* (prepall) the file's records this list lacks are kept: the census process and the player's game may both write a
+     * level's list (each read it at the level's start; whatever the other added since stays) */
+    ra_rec* all = NULL;
+    {
+        uint32_t n0 = 0;
+        ra_rec* r0 = ra_level_read(world, &n0);
+        if (r0 && n0 && (all = malloc(((size_t)n + n0) * sizeof *all)) != NULL) {
+            uint32_t cap = 1;
+            while (cap < 2 * (n + n0)) cap <<= 1;
+            uint64_t* set = calloc(cap, sizeof *set);
+            uint32_t m = 0;
+            for (int pass = 0; pass < 2 && set; pass++) {
+                const ra_rec* src = pass ? r0 : r;
+                uint32_t cnt = pass ? n0 : n;
+                for (uint32_t i = 0; i < cnt && m < RA_RECN; i++) {
+                    uint64_t k = src[i].key ? src[i].key : 1;
+                    uint32_t h = (uint32_t)((k * 0x9E3779B97F4A7C15ull) >> 40) & (cap - 1);
+                    while (set[h] && set[h] != k) h = (h + 1) & (cap - 1);
+                    if (set[h]) continue;
+                    set[h] = k;
+                    all[m++] = src[i];
+                }
+            }
+            if (set) { r = all; n = m; } else { free(all); all = NULL; }
+            free(set);
+        }
+        free(r0);
+    }
     FILE* f = _wfopen(tmp, L"wb");
-    if (!f) return;
+    if (!f) { free(all); return; }
     int ok = fwrite("SLYAIL01", 1, 8, f) == 8 && fwrite(&n, 4, 1, f) == 1 && fwrite(r, sizeof *r, n, f) == n;
+    free(all);
     ok = fclose(f) == 0 && ok;
     if (ok) ok = MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
     if (!ok) DeleteFileW(tmp);
@@ -1133,6 +1214,93 @@ static void ra_loaders_start(void) {
     if (!RQ.nth) { gpu_log("ai: no loader threads: the cache is read by the worker"); RQ.on = 0; }
 }
 
+/* ---- (prepall) sources of "Prepare all levels" (worker thread) ------------------------------------------------------------ */
+static void rx_src_path(uint64_t key, wchar_t* out, size_t cap) {
+    _snwprintf(out, cap, L"%ls\\prepare\\src\\%016llx.src", RA.dir, (unsigned long long)key);
+    out[cap - 1] = 0;
+}
+static int rx_exists(const wchar_t* p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
+static int rx_cached(uint64_t key) {     /* a cache file (either alpha-test key) on disk now */
+    wchar_t p[700];
+    for (int a = 0; a < 2; a++)
+        for (int png = 0; png < 2; png++) { ra_path(key ^ (a ? RA_REFBIT : 0ull), png, p, 700); if (rx_exists(p)) return 1; }
+    return 0;
+}
+/* (census) a texture's source -> <cache>\prepare\src\<key>.src, unless cached / exported already / excluded */
+static void rx_export_write(const ra_job* j, const ra_item* it) {
+    wchar_t path[700], tmp[720];
+    rx_src_path(it->hash, path, 700);
+    if (rx_cached(it->hash) || rx_exists(path)) { InterlockedIncrement(&RX.n_skip); return; }
+    if (ra_excluded_src(j->data, (int)j->w, (int)j->h)) { InterlockedIncrement(&RX.n_excl); return; }
+    _snwprintf(tmp, 720, L"%ls.%lu.tmp", path, (unsigned long)GetCurrentProcessId());
+    tmp[719] = 0;
+    FILE* f = _wfopen(tmp, L"wb");
+    if (!f) {                            /* (the folders at the first export) */
+        wchar_t d[640];
+        _snwprintf(d, 640, L"%ls\\prepare", RA.dir); d[639] = 0; CreateDirectoryW(d, NULL);
+        wcscat(d, L"\\src"); CreateDirectoryW(d, NULL);
+        f = _wfopen(tmp, L"wb");
+    }
+    if (!f) return;
+    uint8_t hd[16] = { 'S', 'L', 'Y', 'A', 'I', 'S', '0', '1', it->lw, it->lh, it->flags, it->ref, 0, 0, 0, 0 };
+    int ok = fwrite(hd, 1, 16, f) == 16 && fwrite(j->data, 4, (size_t)j->w * j->h, f) == (size_t)j->w * j->h;
+    ok = fclose(f) == 0 && ok;
+    if (ok) ok = MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
+    if (!ok) DeleteFileW(tmp);
+    else InterlockedIncrement(&RX.n_export);
+}
+/* (build) item i's source file -> tiles for the net (ra_prep); excluded / unreadable ones are deleted */
+static void rx_src_prep(int32_t i) {
+    ra_item* it = &RA.it[i];
+    wchar_t path[700];
+    rx_src_path(it->hash, path, 700);
+    FILE* f = _wfopen(path, L"rb");
+    uint8_t hd[16];
+    uint32_t* px = NULL;
+    int ok = 0;
+    if (f && fread(hd, 1, 16, f) == 16 && !memcmp(hd, "SLYAIS01", 8) && hd[8] <= 8 && hd[9] <= 8 &&
+        (px = malloc((4u << hd[8]) << hd[9])) != NULL && fread(px, 4, (size_t)1 << (hd[8] + hd[9]), f) == (size_t)1 << (hd[8] + hd[9]))
+        ok = 1;
+    if (f) fclose(f);
+    if (ok) {
+        it->lw = hd[8]; it->lh = hd[9]; it->flags = hd[10]; it->ref = hd[11];
+        ra_job j = { RJ_PREP, i, px, 1u << hd[8], 1u << hd[9], hd[10], 0 };
+        ra_prep(&j);                     /* (-> RI_TILES in RX.pq, RI_EXCL, RI_FAIL, or RI_NONE when the queue is full) */
+    } else it->st = RI_FAIL;
+    free(px);
+    if (it->st == RI_EXCL || it->st == RI_FAIL) {
+        DeleteFileW(path);
+        InterlockedIncrement(it->st == RI_EXCL ? &RX.n_bexcl : &RX.n_bfail);
+        if (RX.waiting > 0) InterlockedDecrement(&RX.waiting);
+    }
+}
+/* (build) the sources waiting: their keys, for the render thread to feed */
+static void rx_list(void) {
+    wchar_t pat[700];
+    _snwprintf(pat, 700, L"%ls\\prepare\\src\\*.src", RA.dir);
+    pat[699] = 0;
+    uint64_t* l = NULL;
+    uint32_t n = 0, cap = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcslen(fd.cFileName) != 20) continue;
+            wchar_t* end = NULL;
+            uint64_t v = _wcstoui64(fd.cFileName, &end, 16);
+            if (end != fd.cFileName + 16) continue;
+            if (n >= cap) { uint32_t nc = cap ? cap * 2 : 1024; uint64_t* a = realloc(l, nc * sizeof *a); if (!a) break; l = a; cap = nc; }
+            l[n++] = v;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    free(RX.list);
+    RX.list = l; RX.nlist = n; RX.ilist = 0;
+    InterlockedExchange(&RX.waiting, (LONG)n);
+    RX.list_t = GetTickCount64();
+    InterlockedExchange(&RX.listing, 0);
+}
+
 static DWORD WINAPI ra_thread(LPVOID unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -1158,13 +1326,30 @@ static DWORD WINAPI ra_thread(LPVOID unused) {
             if (!any) break;
             ra_item* it = j.item >= 0 ? &RA.it[j.item] : NULL;
             if (j.type == RJ_INIT) ra_init_net();
-            else if (j.type == RJ_MANI) ra_level_write(j.w, (const ra_rec*)j.data, j.h);   /* (tex-prebuild) */
+            else if (j.type == RJ_MANI) {    /* (tex-prebuild) */
+                ra_level_write(j.w, (const ra_rec*)j.data, j.h);
+                if (j.w != 0xFFFFFFFFu) InterlockedIncrement(&RX.lists_written);
+            }
             else if (j.type == RJ_PREP) ra_prep(&j);
+            else if (j.type == RJ_EXPORT) { rx_export_write(&j, it); InterlockedDecrement(&RX.pending); }   /* (prepall) */
+            else if (j.type == RJ_PSRC) rx_src_prep(j.item);
+            else if (j.type == RJ_PLIST) rx_list();
+            else if (j.type == RJ_PDEL) {
+                wchar_t sp[700];
+                rx_src_path(it->hash, sp, 700);
+                if (DeleteFileW(sp) && RX.waiting > 0) InterlockedDecrement(&RX.waiting);
+            }
             else if (j.type == RJ_SAVE) {
                 int ok = f && ra_save(f, &j, it);
                 EnterCriticalSection(&RA.cs);
                 if (ok) { it->file = 1; RA.n_saved++; }
                 LeaveCriticalSection(&RA.cs);
+                if (ok && it->psrc) {        /* (prepall: a prepared source is done) */
+                    wchar_t sp[700];
+                    rx_src_path(it->hash, sp, 700);
+                    if (DeleteFileW(sp) && RX.waiting > 0) InterlockedDecrement(&RX.waiting);
+                    InterlockedIncrement(&RX.n_built);
+                }
             } else if (j.type == RJ_LOAD) {
                 et_hdjob hj;
                 memset(&hj, 0, sizeof hj);
@@ -1221,17 +1406,30 @@ static int ra_vram(double* use, double* budget) {
     return 1;
 }
 
+/* the cache folder: <user dir>\textures\reimagined\x4plus-v<RA_VER> (made), or PS2_AI_CACHE_DIR (prepall: the census process
+ * works on the player's cache from its own user folder); 0 none */
+static int ra_cache_dir(wchar_t* dir, size_t cap) {
+    const wchar_t* cd = _wgetenv(L"PS2_AI_CACHE_DIR");
+    if (cd && *cd && wcslen(cd) < cap - 40) wcscpy(dir, cd);
+    else {
+        if (!settings_user_path || !settings_user_path(L"textures", dir, cap - 200)) return 0;
+        CreateDirectoryW(dir, NULL);
+        wcscat(dir, L"\\reimagined");
+        CreateDirectoryW(dir, NULL);
+        size_t l = wcslen(dir);
+        _snwprintf(dir + l, cap - l, L"\\x4plus-v%d", RA_VER);
+        dir[cap - 1] = 0;
+    }
+    CreateDirectoryW(dir, NULL);
+    return 1;
+}
+/* (prepall, runtime/prepare.c) the cache folder of this game's Reimagined textures */
+int gpu_ai_cache_dir(wchar_t* out, size_t cap) { return cap >= 600 && ra_cache_dir(out, cap); }
+
 static void ra_list(void) {
     /* (tex-prebuild) built in a local buffer: the loaders and the worker read RA.dir while Reimagined turns on again */
     wchar_t dir[600];
-    if (!settings_user_path || !settings_user_path(L"textures", dir, 400)) { RA.dir[0] = 0; return; }
-    CreateDirectoryW(dir, NULL);
-    wcscat(dir, L"\\reimagined");
-    CreateDirectoryW(dir, NULL);
-    size_t l = wcslen(dir);
-    _snwprintf(dir + l, 600 - l, L"\\x4plus-v%d", RA_VER);
-    dir[599] = 0;
-    CreateDirectoryW(dir, NULL);
+    if (!ra_cache_dir(dir, 600)) { RA.dir[0] = 0; return; }
     if (wcscmp(dir, RA.dir)) wcscpy(RA.dir, dir);
     wchar_t pat[620];
     _snwprintf(pat, 620, L"%ls\\*.*", RA.dir);
@@ -1372,7 +1570,7 @@ static void ra_defer_add(int32_t i) {
 }
 /* (et_resolve) entry idx has no image yet: it waits for its AI image when the cache has one (1) */
 static int ra_direct(int32_t idx) {
-    if (RQ.on <= 0 || !RQ.nth || !RA.it) return 0;
+    if (RQ.on <= 0 || !RQ.nth || !RA.it || rx_export()) return 0;   /* (prepall: the census loads no images) */
     et_ent* e = &ET.e[idx];
     if ((e->lw > e->lh ? e->lw : e->lh) > 8) return 0;   /* (sources above 256 texels: Enhanced) */
     int32_t i = ra_find(e->hash, 1);
@@ -1571,7 +1769,8 @@ static void ra_level_frame(uint32_t uses) {
     if (w != RQ.world) {
         if (RA.log || RP.on > 0) ra_pre_line("level left: ");
         ra_level_flush();
-        if (w && w < 0xFFFFFFF0u && RA.dir[0] && RA.inited_thread > 0) {   /* (the level played last: levels\\last.bin) */
+        if (w && w < 0xFFFFFFF0u && RA.dir[0] && RA.inited_thread > 0 && !rx_export()) {   /* (the level played last: levels\\last.bin;
+                                          * prepall: never the census') */
             uint32_t* lw = malloc(4);
             if (lw) { *lw = w; ra_job j = { RJ_MANI, -1, lw, 0xFFFFFFFFu, 0, 0, 0 }; ra_push(j); }
         }
@@ -1603,6 +1802,11 @@ static void ra_level_frame(uint32_t uses) {
         RQ.pre = r; RQ.npre = n; RQ.ipre = 0;
         if (RA.log || RP.on > 0) gpu_log("ai-pre: frame %u level %u: %u textures in its list (+ %u of level %u, played last)", ET.frame, w,
                                          n - n2, n2, lw);
+    }
+    if (rx_export() && RQ.pre) { free(RQ.pre); RQ.pre = NULL; RQ.npre = RQ.ipre = 0; }   /* (prepall: the census preloads nothing) */
+    if (RX.flush_req) {                  /* (prepall: the census finishes a level: its list now) */
+        InterlockedExchange(&RX.flush_req, 0);
+        if (RQ.dirty) ra_level_flush(); else InterlockedIncrement(&RX.lists_written);
     }
     for (uint32_t m = 0; RQ.pre && RQ.ipre < RQ.npre && m < 256; m++) {   /* (its images to the loaders, in the order seen) */
         const ra_rec* r = &RQ.pre[RQ.ipre++];
@@ -1701,6 +1905,12 @@ static void ra_note(int32_t idx, int32_t id) {
     int32_t i = ra_find(s->hash, 1);
     if (i < 0) return;
     ra_item* it = &RA.it[i];
+    if (rx_export()) {                   /* (prepall) the census: its source exported once, unless it has a cache file */
+        if (it->xp || it->st != RI_NONE) return;
+        it->lw = e->lw; it->lh = e->lh; it->flags = e->flags; it->ref = e->ref;
+        if (ra_file_of(it)) it->xp = 1; else it->st = RI_WANT;
+        return;
+    }
     if (it->st == RI_NONE || it->st == RI_DONE) {
         it->lw = e->lw; it->lh = e->lh; it->flags = e->flags; it->ref = e->ref;
         if (RQ.on && RQ.nth) {               /* (tex-prebuild) through the loaders; a bad file is built again */
@@ -1755,16 +1965,20 @@ static void ra_batch_start(void) {
     int n = 0;
     size_t maxp = ai_gpu_max_pixels(RA.net);
     EnterCriticalSection(&RA.cs);
-    if (RA.tn) {
-        uint16_t pw = RA.tq[0].pw, ph = RA.tq[0].ph;
+    /* (prepall) the game's own tiles first; prepared sources' only when there are none */
+    ra_tile* q = RA.tn || !RX.pn ? RA.tq : RX.pq;
+    uint32_t* qn = q == RA.tq ? &RA.tn : &RX.pn;
+    uint32_t qcap = q == RA.tq ? RA_MAXT : RX_PQ;
+    if (*qn) {
+        uint16_t pw = q[0].pw, ph = q[0].ph;
         size_t P = (size_t)pw * ph;
         uint32_t k = 0;
-        for (uint32_t i = 0; i < RA.tn; i++) {
-            ra_tile t = RA.tq[i];
+        for (uint32_t i = 0; i < *qn; i++) {
+            ra_tile t = q[i];
             if (t.pw == pw && t.ph == ph && n < RA_BMAX && (size_t)(n + 1) * P <= maxp) b[n++] = t;
-            else RA.tq[k++] = t;
+            else q[k++] = t;
         }
-        RA.tn = k;
+        *qn = k;
     }
     LeaveCriticalSection(&RA.cs);
     if (!n) return;
@@ -1776,11 +1990,11 @@ static void ra_batch_start(void) {
         if (it->reg < 0) {               /* (no room yet: these tiles go back to the queue's front) */
             EnterCriticalSection(&RA.cs);
             int m = n - k;
-            if (RA.tn + (uint32_t)m <= RA_MAXT) {
-                memmove(RA.tq + m, RA.tq, RA.tn * sizeof RA.tq[0]);
-                memcpy(RA.tq, b + k, (size_t)m * sizeof b[0]);
-                RA.tn += (uint32_t)m;
-            } else for (int q = k; q < n; q++) { free(b[q].px); RA.it[b[q].item].st = RI_FAIL; }
+            if (*qn + (uint32_t)m <= qcap) {
+                memmove(q + m, q, *qn * sizeof q[0]);
+                memcpy(q, b + k, (size_t)m * sizeof b[0]);
+                *qn += (uint32_t)m;
+            } else for (int r = k; r < n; r++) { free(b[r].px); RA.it[b[r].item].st = RI_FAIL; }
             LeaveCriticalSection(&RA.cs);
             n = k;
             break;
@@ -1906,6 +2120,57 @@ static void ra_post_poll(int* bound) {
         RA.sav[k].item = -1;
     }
 }
+
+/* (prepall) the player's game: prepared sources to the net, one or two at a time (render thread) */
+static void rx_feed(void) {
+    if (!RX.build || rx_export() || !RA.net || !RA.dir[0] || RA.inited_thread <= 0) return;
+    for (uint32_t k = 0; k < RX.nfly;) {     /* (finished: built, excluded, failed, given back) */
+        uint8_t s = RA.it[RX.fly[k]].st;
+        if (s == RI_PREP || s == RI_TILES || s == RI_POST) k++;
+        else RX.fly[k] = RX.fly[--RX.nfly];
+    }
+    if (RX.nfly >= RX_FLY || RX.pn > 8 || RX.listing) return;
+    if (RX.ilist >= RX.nlist) {              /* (all fed: a new listing every 5 s) */
+        if (GetTickCount64() - RX.list_t > 5000) {
+            InterlockedExchange(&RX.listing, 1);
+            ra_job j = { RJ_PLIST, -1, NULL, 0, 0, 0, 0 };
+            ra_push(j);
+        }
+        return;
+    }
+    while (RX.ilist < RX.nlist && RX.nfly < RX_FLY) {
+        uint64_t key = RX.list[RX.ilist++];
+        int32_t i = ra_find(key, 1);
+        if (i < 0) continue;
+        ra_item* it = &RA.it[i];
+        int st = it->st;
+        if (ra_file_of(it) || st == RI_EXCL || st == RI_FAIL) {   /* (built meanwhile / nothing to build: the source goes) */
+            ra_job j = { RJ_PDEL, i, NULL, 0, 0, 0, 0 };
+            ra_push(j);
+            continue;
+        }
+        if (st != RI_NONE && st != RI_DONE) continue;   /* (the game is on it) */
+        it->psrc = 1;
+        it->st = RI_PREP;
+        ra_job j = { RJ_PSRC, i, NULL, 0, 0, 0, 0 };
+        ra_push(j);
+        RX.fly[RX.nfly++] = i;
+    }
+}
+
+/* (prepall, runtime/prepare.c) the player's game builds prepared sources (1) or not (0) */
+void gpu_prep_build(int on) { InterlockedExchange(&RX.build, on ? 1 : 0); }
+/* sources waiting on disk (at the last listing, minus those done since; -1: not listed yet), built this run */
+void gpu_prep_build_stats(int* waiting, int* built) {
+    *waiting = RX.list_t ? (int)RX.waiting : -1;
+    *built = (int)RX.n_built;
+}
+/* (the census) the level now, its list's size, exports not written yet, lists written so far, exports written */
+void gpu_prep_census_stats(uint32_t* world, uint32_t* listed, int* pending, uint32_t* lists, uint32_t* exported) {
+    *world = RQ.world; *listed = RQ.nrec; *pending = (int)RX.pending;
+    *lists = (uint32_t)RX.lists_written; *exported = (uint32_t)RX.n_export;
+}
+void gpu_prep_flush_list(void) { InterlockedExchange(&RX.flush_req, 1); }
 
 static double ra_pct(double p) {         /* (statistics) a percentile of the net's GPU time per frame */
     uint32_t n = 0, c = 0;
@@ -2076,7 +2341,13 @@ static void ra_frame(int* bound) {
         uint32_t n = RA.src[k].w * RA.src[k].h;
         uint32_t* px = malloc((size_t)n * 4);
         ra_item* it = &RA.it[RA.src[k].item];
-        if (px) {
+        if (px && rx_export()) {         /* (prepall) the census: the source to its file */
+            memcpy(px, m.pData, (size_t)n * 4);
+            it->st = RI_DONE; it->xp = 1;
+            InterlockedIncrement(&RX.pending);
+            ra_job j = { RJ_EXPORT, RA.src[k].item, px, RA.src[k].w, RA.src[k].h, it->flags, 0 };
+            ra_push(j);
+        } else if (px) {
             memcpy(px, m.pData, (size_t)n * 4);
             it->st = RI_PREP;
             ra_job j = { RJ_PREP, RA.src[k].item, px, RA.src[k].w, RA.src[k].h, it->flags, 0 };
@@ -2085,7 +2356,7 @@ static void ra_frame(int* bound) {
         ID3D11DeviceContext_Unmap(c, (ID3D11Resource*)RA.src[k].st, 0);
         RA.src[k].item = -1;
     }
-    if (RA.net && TD.buf) {
+    if ((RA.net || rx_export()) && TD.buf) {
         int k = 0;
         for (int32_t i = 0; i < RA_ITEMS && k < RA_SRCN; i++) {
             ra_item* it = &RA.it[i];
@@ -2114,6 +2385,7 @@ static void ra_frame(int* bound) {
     }
     /* 3. the net: a batch started, stepped within the budget, finished */
     ra_post_poll(bound);
+    rx_feed();                           /* (prepall) */
     if (RA.log && ET.frame % 600 == 0) {
         uint32_t queued = 0, want = 0;
         for (int32_t i = 0; i < RA_ITEMS; i++) if (RA.it[i].hash) { queued += RA.it[i].st == RI_TILES || RA.it[i].st == RI_PREP; want += RA.it[i].st == RI_WANT; }
@@ -2123,6 +2395,11 @@ static void ra_frame(int* bound) {
                 (unsigned long long)RA.n_excl, queued, want, RA.gf_total / 1000.0, RA.ms_total, RA.ms_per_gf, ra_pct(0.5), ra_pct(0.99),
                 RA.worst_step);
     }
+    if ((rx_export() || RX.build) && ET.frame % 1800 == 0)   /* (prepall) */
+        gpu_log("ai-prep: frame %u: %s; level %u, %u listed; exported %ld (cached / exported before %ld, excluded %ld, queued %ld); "
+                "sources waiting %ld, built %ld (excluded %ld, failed %ld), in flight %u", ET.frame,
+                rx_export() ? "census" : "building", RQ.world, RQ.nrec, (long)RX.n_export, (long)RX.n_skip, (long)RX.n_excl,
+                (long)RX.pending, (long)RX.waiting, (long)RX.n_built, (long)RX.n_bexcl, (long)RX.n_bfail, RX.nfly);
     if (!RA.net) return;
     if (!RA.bon) ra_batch_start();
     if (!RA.bon) return;
@@ -2201,6 +2478,9 @@ static void ra_release(void) {
     if (RA.inited_thread > 0) {
         for (uint32_t k = 0; k < RA.tn; k++) { free(RA.tq[k].px); RA.it[RA.tq[k].item].st = RI_NONE; }
         RA.tn = 0;
+        for (uint32_t k = 0; k < RX.pn; k++) { free(RX.pq[k].px); RA.it[RX.pq[k].item].st = RI_NONE; }   /* (prepall) */
+        RX.pn = 0;
+        RX.nfly = 0;
         if (RQ.on > 0 && RQ.nth) {
             RA.nloaded = 0;
             RQ.bytes = 0;
