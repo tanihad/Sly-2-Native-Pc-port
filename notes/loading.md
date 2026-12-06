@@ -29,6 +29,7 @@ disc's start-up unchanged):
   opening keeps playing meanwhile, at most 8 s) for
   - the memory card worker to be idle (0x2F633C +4 = -1);
   - the card manager's boot check (state 0x2E65E8 = 6: the save data read; START before it finds no save);
+  - the game's controller setup (pad.c `pad_game_ready`: analog with pressure, locked; a press before it is lost);
   - with Reimagined textures: the title's list and the last played level's list of AI images built (gpu_tex_ai.h
     `gpu_ai_level_ready` = 2, see below; the preloads may use 8 ms a frame meanwhile, `gpu_ai_preload_boost`), so the
     title never shows textures changing and Resume Game starts with the level's images ready, as the 30 s of the
@@ -123,8 +124,11 @@ game runs on the GPU): before b1 / b2, after a1 / a2 (before the title-waits-for
 ## Traps
 
 - [IO.File] relative paths resolve against the .NET current directory (the main checkout), not PowerShell's location.
-- Unlocked timing runs are meaningless on this PC while other agents run games (wipes of 20 s, 2.9 s GPU frames: the
-  title then seems to ignore START - the game just crawls; load_times.ps1 presses START again and says so).
+- Unlocked timing runs are meaningless on this PC while other agents run games (wipes of 20 s, 2.9 s GPU frames).
+  **Open**: with 5-7 other agents' games starving the GPU (0.4-2.9 s GPU frames, 2-4 VBlanks/s), START on the title was
+  ignored in several skip runs (no transition; card state 6/6 and the controller set up), so gfx_stress_gate -Cold made
+  0 changes there. Never seen on a quiet GPU (every locked run resumed on the first START; gfx_stress -Cold 1995 changes).
+  Not reproduced with the intro shown (the slow runs never reached its title). load_times.ps1 presses START again.
 - The card manager (0x2E65E0, per frame 0x1AB1A0) reads the card after the title world loaded: state +8 15 -> 0 -> 3 ->
   5 -> 6 (= save data found); dialog mode 0x2E6594 stays 1. intro.c waits for 6 (other settled states after 1.5 s).
 - Frame dumps: fastload never drops a dumped VBlank (ps2_dump_wanted), so dump runs see every picture.
