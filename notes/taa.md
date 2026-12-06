@@ -54,3 +54,22 @@ B on). Profiling category "taa" (PS2_GPU_PROF).
 ## Results
 
 (below)
+
+## FSR 2/3, DLSS, XeSS (evaluated, nothing downloaded)
+
+What any of them would get from us: the render-resolution colour before the HUD (the resolve point, as now), the depth
+(MS surface -> one sample: ps_taa_prep already picks the front-most), motion vectors in render pixels with the camera's
+motion filled in from the depth (ps_taa_prep / ps_taa_dilate's output is exactly that), the jitter (taa_frame_begin), a
+reactive mask for particles (their draws are known: GPU_DF_PART) and the HUD drawn after - the same hook as taa_post.
+- **DLSS (NVIDIA DLSS SDK, github.com/NVIDIA/DLSS: Super Resolution / DLAA)**: Direct3D 11 is a supported API of the NGX
+  runtime; RTX cards only (the owner's RTX 4060 Ti and his RTX 5070 laptop qualify; other cards keep our TAA). Clearly
+  better than our TAA for upscaling (67 % close to native) and as DLAA at 100 %. Licence: the NVIDIA RTX SDKs licence
+  shipped with the SDK (redistributing `nvngx_dlss.dll` with an application is its purpose; the owner must read the
+  clauses - notices, a free public release - before shipping). Integration: the SDK's NGX headers and static loader lib,
+  feature created on the render thread (D3D11 init + DLSS feature), evaluated in taa_post instead of our resolve when
+  present, our TAA as the fallback; ~2 agent-days + gates.
+- **FSR 2.2 (AMD FidelityFX Super Resolution 2, github.com/GPUOpen-Effects/FidelityFX-FSR2, MIT)**: vendor-neutral, but the
+  official back ends are DirectX 12 / Vulkan; Direct3D 11 needs the DX11 back-end patch from AMD's GPUOpen guide "FSR 2 for
+  Unity URP (DX11)" (`0001-fsr-2.2-dx11-backend.patch` on v2.2.1). FSR 3.x (FidelityFX SDK) is DX12 / Vulkan only. Better
+  than ours for upscaling, about equal at 100 %; particle ghosting without a good reactive mask.
+- **XeSS (Intel)**: its DX11 path runs on Intel Arc only - nothing for the owner.
