@@ -235,7 +235,24 @@ filter is built once and is the same in both phases).
   stability_check at 2 x 2 blocks in a far (y 0.12..0.5) and a near (0.6..1) region plus `detail` (new argv[10]).
   The orbit path moves too fast for a pixel-scale measure (legitimate change everywhere) and passes close walls.
 
-GAME_RESULTS_PENDING
+**In the game** (mips_ab -Shot pan, owner's settings, 300 pictures, 125 per phase; the A/B switches the bias only -
+both phases sample the windowed-sinc chain - and the metric counts every source of pixel-scale reversals: geometry
+edges at MSAA 2x, lighting, particles, the HUD's moving parts):
+
+| pan, B (new) / A (0.1.1359 bias) | far: flicker | jitter | detail | near: flicker | jitter | detail |
+|---|---|---|---|---|---|---|
+| Reimagined | 0.971x | 0.995x | 0.928x | 0.904x | 0.991x | 0.918x |
+| Faithful | 0.991x | 0.996x | 0.968x | 0.884x | 0.987x | 0.968x |
+
+Fewer pixel-scale reversals everywhere, most where textures are minified a little (the near half: 10-12 %); the
+detail drop (3-8 %) is the over-sharpening the old bias added (the simulator puts the old sampling 26 % above the ideal
+picture's detail, the new one at it). Whole-picture numbers are diluted by everything that is not texture sampling; the
+simulator isolates the textures.
+
+**Cost** (in-run A/B, ep1 hub, owner's settings, unlimited frame rate, 15000 pictures per phase, shared GPU, lock held):
+GPU per picture 6.093 -> 6.064 ms (-0.03), p99 9.04 -> 8.98 ms (coarser levels read less memory). The windowed-sinc mip
+pass costs only while images are built (36 instead of 16 loads per mip texel, on a third of the texels). Video memory
+unchanged (tex_pop_gate: images 199 MB, maps 50 MB, BC7 219 + 219 MB, as before).
 
 **Known limits**: the HUD, text, menus and particles keep the PS2's sampling (by design); Reference / integer-grid frames
 (Modern with an exact multiple, menus, loading screens) are never enhanced; FST (fixed-point UV) exact triangles and
