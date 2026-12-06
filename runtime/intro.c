@@ -18,7 +18,8 @@
  *     meanwhile, so the title screen never shows textures still changing (gpu_ai_level_ready: the title's own list; the last
  *     played level's preloads go on while the title is up). It also waits for the memory card worker (0x2F633C +4 = -1):
  *     and the card manager's boot check (0x2E65E8: 15 -> 0 -> 3 -> 5 -> 6 = card read, save data found; other settled states
- *     after 1.5 s): START before it finds no save and starts nothing (seen: the title then ignored the press). Once the title screen runs (0x1DD964) or after
+ *     after 1.5 s): START before it finds no save; and for the game's controller setup (pad.c pad_game_ready: analog with
+ *     pressure, locked): a press before it is lost (seen on a slow machine: the title then ignored START). Once the title screen runs (0x1DD964) or after
  *     the answer, nothing is answered until the title world loads again. */
 #include "ps2_internal.h"
 #include "settings.h"
@@ -39,6 +40,7 @@
 int gpu_ai_level_ready(uint32_t* frame) __attribute__((weak));   /* (gpu_tex_ai.h; tools without the GPU renderer: none) */
 int gpu_art_uses(uint32_t* frame) __attribute__((weak));
 void gpu_ai_preload_boost(int on) __attribute__((weak));
+int pad_game_ready(void) __attribute__((weak));   /* (pad.c) */
 
 static int armed;                      /* the title world was loaded: its opening may be skipped */
 static int title_new;                  /* (PS2_LOAD_LOG) the title screen's first update after that load */
@@ -87,6 +89,8 @@ void intro_button(ps2_ctx* ctx) {
                                          * after the title world loaded; START before it finds no save: 0x165E38 starts nothing) */
     int card_done = cs == cn && (cs == CARD_OK || (cs != 0 && cs != 3 && cs != 5 && cs != 15 && waited >= 1500));
     if ((!card_done || rd32(CARD_WORKER + 4) != 0xFFFFFFFFu) && waited < CARD_WAIT_MS) return;
+    if (pad_game_ready && !pad_game_ready() && waited < CARD_WAIT_MS) return;   /* (the game still sets up the controller: a
+                                         * press on the title then is lost - the opening used to cover it) */
     if (settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED && ps2_settings.renderer_gpu && gpu_ai_level_ready && waited < AI_WAIT_MS) {
         uint32_t fr = 0;                 /* (Reimagined: the title's images first - evaluated by a frame after the load) */
         int ready = gpu_ai_level_ready(&fr);

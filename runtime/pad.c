@@ -268,6 +268,10 @@ static void detect_step(pad_slot* s, ds2_state* d) {
     s->state = STATE_EXECCMD;
 }
 
+/* (fastload) the game has configured controller 1 (analog with pressure, mode locked) and its data is valid: presses count.
+ * Until then (the game's pad setup after the title world loaded) a press is lost - runtime/intro.c waits for it. */
+int pad_game_ready(void) { return pads[0].analog && pads[0].locked && ds2_id(&pads[0]) == 0x79 && slots[0][0].data_valid; }
+
 static void log_mode(int port, const ds2_state* d) {
     static int n;
     if (n < 16 && ++n)

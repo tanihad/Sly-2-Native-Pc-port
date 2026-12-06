@@ -2,6 +2,14 @@
 
 ## Resume here (read first in a new session)
 
+**2026-12-05: next/fastload (worktree sly2-worktrees\fastload) - start-up straight to the title, loads measured.** New option
+Options > Display > Start-up intro: Skip (default) / Show ([game] intro, PS2_INTRO): the legal screen is taken out of the boot
+playlist and the opening is skipped through its own START condition, once the card check and (Reimagined) the title's +
+last level's AI lists are done. Boot -> title 34-48 s -> 4.1-4.4 s. Level loads were already 0.2-0.5 s (host disc reads,
+0.15-0.45 s EE work); wiped transitions (job starts, doors, deaths, retries) are ~1.8 s of the game's own mask wipe + the
+load. Loading-screen pictures no longer hold the EE when the presenter lags (runtime/fastload.c, PS2_FASTLOAD=0). Load
+timeline PS2_LOAD_LOG=1, scripts/load_times.ps1; details and table notes/loading.md. Owner decision: a 2x wipe option.
+
 **2026-12-05: merged next/prepall into main** (below); run_tests on the combined tree, dist rebuilt for the owner.
 
 **2026-12-05: resumed integ (combined gates on 2bfbd34), chars, prepall; owner picked four more, launched in parallel from
