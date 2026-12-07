@@ -22,9 +22,10 @@
  *           PS2_TEX_DEDITHER=0 (no dither resolve), PS2_TEX_DD_RANGE / _DENSE / _SHARP,
  *           PS2_TEX_BIAS, PS2_TEX_MB, PS2_TEX_FRAME, PS2_TEX_HD=0, PS2_TEX_DUMP=1, PS2_TEX_LOG=1, PS2_TEX_SPLIT=1. In-run
  *           A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=128 (R8P_TEX).
- *   mips    (notes/enhanced-textures.md "Distant surfaces") Faithful and Reimagined sample at LOD bias -0.25 (surface maps 0) from
+ *   mips    (notes/enhanced-textures.md "Distant surfaces") Reimagined samples at LOD bias -0.25 (surface maps 0) from
  *           a windowed-sinc mip chain; the anisotropic level follows the Quality (gfx.c). PS2_TEX_MIPS=0: 0.1.1359's
- *           sampling; PS2_TEX_MIPS_F=0 Faithful keeps it; PS2_TEX_LOD / _LOD_N / _MIPF; in-run A/B PS2_GPU_AB_R8=1048576. */
+ *           sampling; Faithful keeps 0.1.1359's sampling (the owner: Faithful stays as is) unless PS2_TEX_MIPS_F=1;
+ *           PS2_TEX_LOD / _LOD_N / _MIPF; in-run A/B PS2_GPU_AB_R8=1048576. */
 
 static volatile LONG tcf_on = 0;         /* graphics.textures (gfx.c); 0 until the settings say otherwise (tools, tests) */
 void gpu_tex_config(int on) { InterlockedExchange(&tcf_on, on ? 1 : 0); }
@@ -135,11 +136,11 @@ static void et_env(void) {
     if (ET.aniso < 1) ET.aniso = 1;
     if (ET.aniso > 16) ET.aniso = 16;
     /* (mips) PS2_TEX_MIPS=0: 0.1.1359's distant-surface sampling everywhere (bias -0.75 on images and maps, cubic mips,
-     * 16x whatever the Quality); PS2_TEX_MIPS_F=0: Faithful keeps 0.1.1359's (Reimagined alone gets the new one);
+     * 16x whatever the Quality); Faithful keeps 0.1.1359's unless PS2_TEX_MIPS_F=1 (default: Reimagined alone gets the new one);
      * PS2_TEX_LOD / _LOD_N: the new sampling's LOD bias of the colour (-0.25) / of the surface maps (0); PS2_TEX_MIPF=0|1:
      * its mip filter (1: the 6-tap windowed sinc). PS2_TEX_BIAS stays 0.1.1359's bias (-0.75: PS2_TEX_MIPS=0, A phases) */
     e = getenv("PS2_TEX_MIPS"); ET.mips = !(e && *e == '0');
-    e = getenv("PS2_TEX_MIPS_F"); ET.mips_f = !(e && *e == '0');
+    e = getenv("PS2_TEX_MIPS_F"); ET.mips_f = e && *e == '1';   /* (Faithful stays as is by default: opt-in) */
     ET.bias_r = et_envf("PS2_TEX_LOD", -0.25f);
     ET.bias_n = et_envf("PS2_TEX_LOD_N", 0.0f);
     ET.mipf = (int)et_envf("PS2_TEX_MIPF", 1.0f);
@@ -162,7 +163,7 @@ static int et_cfg(void) {                /* the setting (work happens while it i
     return !ET.failed && (ET.env_on >= 0 ? ET.env_on : tcf_on > 0 || tcf_look > 0);
 }
 static int et_enabled(void) { return et_cfg() && ET.init && r8p_on(R8P_TEX); }   /* draws use the images */
-/* (mips) the new distant-surface sampling for this look: Faithful and Reimagined (PS2_TEX_MIPS_F=0: Reimagined; Retro never draws
+/* (mips) the new distant-surface sampling for this look: Reimagined (PS2_TEX_MIPS_F=1: Faithful too; Retro never draws
  * these images) */
 static int et_mips_look(void) { return ET.mips && (ra_on_now || ET.mips_f); }
 static int et_aniso_want(void) { return ET.aniso_env || !ET.mips ? ET.aniso : (int)tcf_aniso; }

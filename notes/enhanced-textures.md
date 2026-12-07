@@ -203,9 +203,9 @@ Now (both looks that draw these images; Retro uses the exact renderer and never 
   region / nearest textures, the HUD and 2D (phase B sprites, DF_HUDHD) never reach et_sample.
 - Video memory: unchanged (the mip levels already existed: the 790 MB of classes include them).
 
-**Faithful**: gets the same sampling - it is a pure sampling-quality change (no texel changes at level 0, close-ups
-identical; only which level a distant pixel reads and how the levels are filtered). PS2_TEX_MIPS_F=0 keeps Faithful at
-0.1.1359's sampling; PS2_TEX_MIPS=0 puts everything back (bias -0.75 on images and maps, cubic mips, 16x at every
+**Faithful**: keeps 0.1.1359's sampling by default (2026-12-07, the owner's standing decision that Faithful stays as
+is); PS2_TEX_MIPS_F=1 gives it the new sampling (a pure sampling-quality change: no texel changes at level 0, close-ups
+identical; only which level a distant pixel reads and how the levels are filtered). PS2_TEX_MIPS=0 puts everything back (bias -0.75 on images and maps, cubic mips, 16x at every
 Quality). In-run A/B: `PS2_GPU_AB=<n> PS2_GPU_AB_R8=1048576` (R8P_MIPS: the bias, 0.1.1359's in A phases; the mip
 filter is built once and is the same in both phases).
 
