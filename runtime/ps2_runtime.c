@@ -12,6 +12,7 @@
 #include "gpu/gpu.h"
 #include "gfx_async.h"
 #include "movie_layer.h"
+#include "frame_pace.h"
 #include "prepare.h"
 /* The GPU renderer (runtime/gpu) is linked into the game (scripts/build_game.py) but not into every test
  * program built from the runtime's C files (tests/run_tests.py): weak references, NULL when it is absent. */
@@ -443,6 +444,10 @@ static DWORD WINAPI host_timer(LPVOID arg) {
          * display's own VBlanks drive the game (pacing display / auto on a display whose refresh fits the rate). */
         int ext = vblank_ext && now.QuadPart - ext_last <= qpc_freq.QuadPart / 20;
         int64_t gap = ext ? 0 : frame_rate_min_gap(qpc_freq.QuadPart);
+        if (gap) {                               /* (animsmooth) even frames: not faster than the slowest stage (frame_pace.h) */
+            int64_t pg = frame_pace_gap(qpc_freq.QuadPart);
+            if (pg > gap) gap = pg;
+        }
         int64_t r = frame_vblank_take_request();
         if (r) req = last_req = r;
         if (gap && !limiting) { limiting = 1; req = 0; }
@@ -471,6 +476,7 @@ static DWORD WINAPI host_timer(LPVOID arg) {
             frame++;
             last_raise = due;
             req = 0;
+            if (limiting) frame_pace_frame();    /* (animsmooth) the pace follows the stages once per game frame */
             /* (pacing = display: the display raises them while its VBlanks keep coming) */
             if (!vblank_ext || now.QuadPart - ext_last > qpc_freq.QuadPart / 20) {
                 InterlockedExchange64(&vblank_due_qpc, due);

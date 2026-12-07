@@ -30,5 +30,18 @@ $exe2 = Join-Path $out 'test_frame_rate.exe'
 if ($LASTEXITCODE -ne 0) { Write-Host 'pacing tests: frame rate build failed'; exit 1 }
 & $exe2
 if ($LASTEXITCODE -ne 0) { Write-Host 'pacing tests: frame rate FAILED'; exit 1 }
+# (animsmooth) the even-frame pacer: runtime/frame_pace.c with frame_rate.c; once as is, once with PS2_FRAME_PACE=0
+$exe3 = Join-Path $out 'test_frame_pace.exe'
+& $clang -std=c11 -O1 -g -Wall -Wextra -Werror -I (Join-Path $root 'runtime') `
+    (Join-Path $PSScriptRoot 'test_frame_pace.c') (Join-Path $root 'runtime\frame_pace.c') (Join-Path $root 'runtime\frame_rate.c') `
+    (Join-Path $root 'runtime\settings.c') -o $exe3 -luser32 -lshell32 -lole32
+if ($LASTEXITCODE -ne 0) { Write-Host 'pacing tests: frame pace build failed'; exit 1 }
+& $exe3
+if ($LASTEXITCODE -ne 0) { Write-Host 'pacing tests: frame pace FAILED'; exit 1 }
+$env:PS2_FRAME_PACE = '0'
+& $exe3
+$rc = $LASTEXITCODE
+Remove-Item Env:\PS2_FRAME_PACE
+if ($rc -ne 0) { Write-Host 'pacing tests: frame pace (off) FAILED'; exit 1 }
 Write-Host 'pacing tests: all passed'
 exit 0
