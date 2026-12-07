@@ -26,6 +26,7 @@ extern void gpu_hudhd_config(int on) __attribute__((weak));   /* (hudhd) gpu_exe
 extern void gpu_tex_aniso_config(int n) __attribute__((weak));   /* (mips) gpu_tex.h: anisotropic level 1..16 */
 extern void gpu_hw_pacing_changed(int pacing) __attribute__((weak));
 extern void gpu_hdr_config(int on, int paper_nits, int peak_nits) __attribute__((weak));   /* (hdr) gpu_hdr.h */
+extern void gpu_taa_config(int on) __attribute__((weak));     /* (upscale) gpu_taa.h: temporal anti-aliasing */
 void (*gfx_output_size)(int* w, int* h);  /* set by window.c (window_client_size) */
 
 volatile int ps2_motion_blur_off;
@@ -144,6 +145,7 @@ void gfx_apply(void) {
         if (gpu_mft_config) gpu_mft_config(on, settings_rs_is_pct(rs) ? rs : 100, settings_msaa_samples(ps2_settings.msaa));
         if (gpu_light_config) gpu_light_config(ps2_settings.lighting_enhanced);   /* (light: modern frames only) */
         if (gpu_tex_config) gpu_tex_config(ps2_settings.textures_enhanced);       /* (tex: modern frames only) */
+        if (gpu_taa_config) gpu_taa_config(settings_look(&ps2_settings) != SETTINGS_LOOK_RETRO && ps2_settings.taa);   /* (upscale) */
         if (gpu_look_config) gpu_look_config(settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED);   /* (reimagine) */
         if (gpu_tex_look) gpu_tex_look(settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED);   /* (ai) */
         /* (hudhd) the HUD / menus / title drawn at the output's resolution in Faithful and Reimagined; Retro keeps the

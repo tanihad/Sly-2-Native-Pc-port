@@ -79,7 +79,8 @@ static struct {
     int ct_b, zt_b, bound;               /* bound surfaces (phase-dependent) */
     int cb_phase;                        /* mft_cb holds this phase's scale (-1 none) */
     ID3D11Buffer* cb;
-    float cbv[24];
+    float cbv[28];                       /* ((upscale) [24..27]: m_jit) */
+    float jit[4];                        /* (upscale) phase A's jitter (gpu_taa.h taa_frame_begin): geometry x, y; outlines x, y */
     ID3D11SamplerState* lin;
     ID3D11Texture2D* spare;              /* the shadow pass's other surface (colour, MS) */
     ID3D11RenderTargetView* spare_rtv;
@@ -108,6 +109,7 @@ static struct {
     ID3D11Texture2D *mv, *mvr;           /* MS surface, resolved */
     ID3D11RenderTargetView* mv_rtv;
     ID3D11ShaderResourceView* mvr_srv;
+    ID3D11ShaderResourceView* mv_srv;    /* (upscale) the MS surface itself (TAA reads its samples) */
     int mv_w, mv_h, mv_n;
     size_t r2op[256];                    /* this frame's R2 segments drawn in phase A (op positions) */
     int nr2;
@@ -144,7 +146,15 @@ static void light_release(void);    /* (light) gpu_light.h */
 static void hm_release(void);            /* (hdr) gpu_hdr_mft.h */
 static void hm_plan(const gpu_front_frame_data* fd, int phase0);
 static void hd_release(void);       /* (hudhd) */
+static void taa_release(void);           /* (upscale) gpu_taa.h */
+static void taa_frame_begin(int has_r2);
+static void taa_jit_pic(float* jx, float* jy);
+static int taa_owns_sharpen(void);
+static void taa_post(void);
+static int taa_nomsaa(void);
+static int taa_scale(void);
 static void mft_release(void) {
+    taa_release();
     light_release();
     hm_release();
     hd_release();
@@ -158,7 +168,7 @@ static void mft_release(void) {
     for (int i = 0; i < 2; i++) { GPU_RELEASE(M.sds_dsv[i]); GPU_RELEASE(M.sds[i]); M.sds_w[i] = M.sds_h[i] = M.sds_n[i] = 0; }
     for (int i = 0; i < 8; i++) { GPU_RELEASE(M.ds_date[i][0]); GPU_RELEASE(M.ds_date[i][1]); }
     GPU_RELEASE(M.ds_mark);
-    GPU_RELEASE(M.mv_rtv); GPU_RELEASE(M.mv); GPU_RELEASE(M.mvr_srv); GPU_RELEASE(M.mvr);
+    GPU_RELEASE(M.mv_rtv); GPU_RELEASE(M.mv_srv); GPU_RELEASE(M.mv); GPU_RELEASE(M.mvr_srv); GPU_RELEASE(M.mvr);
     M.mv_w = M.mv_h = M.mv_n = 0;
     M.spare_w = M.spare_h = M.spare_n = M.cnt_w = M.cnt_h = M.tmp_w = M.tmp_h = 0;
     M.cb_phase = -1;
@@ -288,6 +298,7 @@ static void mft_cb_scale(int pic) {
     u[4] = pic ? 1u : (uint32_t)M.n;
     u[5] = u[6] = u[7] = 0;
     if (PR.ncyc > 0 && r8s_skip(R8S_TRI_PSC)) u[5] = 8u << 16;   /* (r8-perf cost experiment: constant FF triangle colour) */
+    for (int i = 0; i < 4; i++) M.cbv[24 + i] = pic ? 0.0f : M.jit[i];   /* (upscale) phase A's jitter (0 without TAA) */
     mft_cb_write();
     M.cb_phase = pic;
 }
@@ -1257,6 +1268,8 @@ static int mft_plan_ops(const gpu_front_frame_data* fd) {
     if (gw > lw) gw = lw;
     if (gh > lh) gh = lh;
     int pct = (int)mcf_pct, n = (int)mcf_msaa;
+    if (n > 1 && taa_nomsaa()) n = 1;    /* (upscale, measurements: PS2_TAA_NOMSAA=1) */
+    if (taa_scale()) pct = taa_scale();  /* (upscale, measurements: PS2_TAA_SCALE=<%>) */
     if (n > 1) {
         UINT q1 = 0, q2 = 0;
         if (FAILED(ID3D11Device_CheckMultisampleQualityLevels(gpu_rt.dev, DXGI_FORMAT_R8G8B8A8_UNORM, (UINT)n, &q1)) || !q1 ||
@@ -1348,6 +1361,7 @@ static int mft_plan_ops(const gpu_front_frame_data* fd) {
         }
     }
     hm_plan(fd, phase0);                 /* (hdr) the HUD's segments (only while HDR is presented) */
+    taa_frame_begin(has_r2);             /* (upscale) TAA on for this frame, its jitter */
     M.on = 1;
     M.phase = phase0;
     M.last_r2 = has_r2 ? 1 : nd ? 0 : M.last_r2;   /* (a PRESENT-only VBlank does not end gameplay: the rest of a game
@@ -1570,6 +1584,7 @@ static void vf_end(mtarget* c, mtarget* z, const char* what) {
 
 #include "gpu_light.h"               /* (light) Enhanced lighting: the post pass at the resolve point */
 #include "gpu_hdr_mft.h"             /* (hdr) the HUD mask for HDR output */
+#include "gpu_taa.h"                 /* (upscale) temporal anti-aliasing / upscaling at the resolve point */
 
 static void mft_r2_seg(const gpu_front_frame_data* fd, const gpu_fop_r2* o, int opt);
 static void mft_r2(const gpu_front_frame_data* fd, const gpu_fop_r2* o) {
@@ -1580,7 +1595,8 @@ static void mft_r2(const gpu_front_frame_data* fd, const gpu_fop_r2* o) {
         mft_r2_seg(fd, o, pass ? 0 : r8p_on(R8P_R2BATCH) ? R2X_BATCH : 0);
     }
     if (vf) vf_end(&MT[o->ct], &MT[o->zt], "R2 plan");
-    if (M.mv_on && M.nr2 < 256) M.r2op[M.nr2++] = (const uint8_t*)o - fd->cmd;   /* (the motion-vector pass draws it again) */
+    if ((M.mv_on || (TA.on && !M.phase)) && M.nr2 < 256) M.r2op[M.nr2++] = (const uint8_t*)o - fd->cmd;   /* (the motion-vector pass draws it again) */
+    taa_note(fd, o);                     /* (upscale) */
     light_note(fd, o);                   /* (light) */
     hm_note((int)o->ct);                 /* (hdr) */
 }
@@ -1635,6 +1651,7 @@ static void mft_r2_seg(const gpu_front_frame_data* fd, const gpu_fop_r2* o, int 
     if (in.reim) in.tess = mft_tess(in.tess_k);   /* (chars) */
     in.etex = et_enabled();              /* (tex) Enhanced textures */
     in.etex_bind = mft_et_bind;
+    if (!M.phase) { in.jx = M.jit[0]; in.jy = M.jit[1]; }   /* (upscale) TAA's jitter (0 without) */
     mft_et_w = c->w;
     int n = r2_render_segment(o, fd->data, fd->data_bytes, &in);
     gpu_rt.n_draws += (uint32_t)n;
@@ -1669,6 +1686,9 @@ static int mft_mv_ensure(int w, int h, int n) {
     if (FAILED(ID3D11Device_CreateRenderTargetView(gpu_rt.dev, (ID3D11Resource*)M.mv, &d, &M.mv_rtv))) return 0;
     M.mvr_srv = msrv(M.mvr, 0, DXGI_FORMAT_R16G16_FLOAT);
     if (!M.mvr_srv) return 0;
+    GPU_RELEASE(M.mv_srv);
+    M.mv_srv = msrv(M.mv, n > 1, DXGI_FORMAT_R16G16_FLOAT);   /* (upscale: TAA reads the samples) */
+    if (!M.mv_srv) return 0;
     M.mv_w = w; M.mv_h = h; M.mv_n = n;
     return 1;
 }
@@ -1681,8 +1701,13 @@ static void mft_mv_pass(const gpu_front_frame_data* fd) {
     mtarget* c = &MT[o0->ct];
     if (c->ms && mft_mv_ensure(c->w, c->h, c->n)) {
         unbind_all();
+        /* (upscale) for TAA: "no moving entry here" is TAA_NOMV (the camera's motion comes from the depth there), the static
+         * world is not drawn (its matrices are the camera's), the jitter of the frame's 3D */
+        int taa = TA.on;
+        if (taa) taa_camera();
         static const float zero[4] = { 0, 0, 0, 0 };
-        ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, M.mv_rtv, zero);
+        const float nomv[4] = { TAA_NOMV, TAA_NOMV, 0, 0 };
+        ID3D11DeviceContext_ClearRenderTargetView(gpu_rt.ctx, M.mv_rtv, taa ? nomv : zero);
         for (int i = 0; i < M.nr2; i++) {
             const gpu_fop_r2* o = (const gpu_fop_r2*)(fd->cmd + M.r2op[i]);
             mtarget* z = &MT[o->zt];
@@ -1691,11 +1716,19 @@ static void mft_mv_pass(const gpu_front_frame_data* fd) {
                               gpu_rt.caps.warp ? 0.49609375f : 0.42f, td_r2, NULL, NULL };
             in.texdec_srv = TD.srv;
             in.mft = 1; in.mv = 1; in.msaa = M.n; in.sx = M.rsx; in.sy = M.rsy;
-            r2_render_segment(o, fd->data, fd->data_bytes, &in);
+            if (taa) {
+                in.jx = M.jit[0]; in.jy = M.jit[1];
+                in.mv_skip = TA.mvall ? NULL : taa_skip(fd, o);
+            }
+            int n = r2_render_segment(o, fd->data, fd->data_bytes, &in);
+            if (taa) TA.mv_draws += (uint64_t)n;
         }
         unbind_all();
-        if (c->n > 1) ID3D11DeviceContext_ResolveSubresource(gpu_rt.ctx, (ID3D11Resource*)M.mvr, 0, (ID3D11Resource*)M.mv, 0, DXGI_FORMAT_R16G16_FLOAT);
-        else ID3D11DeviceContext_CopyResource(gpu_rt.ctx, (ID3D11Resource*)M.mvr, (ID3D11Resource*)M.mv);
+        if (taa) TA.mv_ok = 1;
+        if (!taa || M.mv_view) {
+            if (c->n > 1) ID3D11DeviceContext_ResolveSubresource(gpu_rt.ctx, (ID3D11Resource*)M.mvr, 0, (ID3D11Resource*)M.mv, 0, DXGI_FORMAT_R16G16_FLOAT);
+            else ID3D11DeviceContext_CopyResource(gpu_rt.ctx, (ID3D11Resource*)M.mvr, (ID3D11Resource*)M.mv);
+        }
         bind_frame_buffers();
         ID3D11Buffer* b = M.cb;
         ID3D11DeviceContext_VSSetConstantBuffers(gpu_rt.ctx, 6, 1, &b);
@@ -2240,6 +2273,7 @@ static void mft_present(const gpu_front_frame_data* fd, const gpu_fop_present* o
     }
     mft_mv_pass(fd);                     /* (a frame without a resolve point before its PRESENT) */
     light_post();                        /* (light) */
+    taa_post();                          /* (upscale) */
     if (!mft_need(id, MT_PIC)) { mft_materialize_all(); exec_present(fd, o); return; }
     unbind_all();
     M.bound = 0;
@@ -2477,7 +2511,7 @@ static int mft_op(const gpu_front_frame_data* fd, size_t pos, uint32_t slot, siz
     *slots = 0;
     while (M.iph < M.nph && pos >= M.ph_pos[M.iph]) {
         int np = M.ph_val[M.iph++];
-        if (!M.phase && np) { mft_mv_pass(fd); light_post(); }   /* (the end of phase A: the frame's motion vectors; (light) the
+        if (!M.phase && np) { mft_mv_pass(fd); light_post(); taa_post(); }   /* (the end of phase A: the frame's motion vectors; (light) the
                                                                     Enhanced lighting pass before the HUD) */
         M.phase = np;
     }

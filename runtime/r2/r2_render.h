@@ -65,6 +65,11 @@ typedef struct {
      * tess_k = r2_tess_cb: weight scale, largest factor, tolerance (target pixels), -, debug. 0: off */
     int tess;
     float tess_k[8];
+    /* (upscale) temporal anti-aliasing (gpu_taa.h): the frame's sub-pixel jitter in surface pixels (the REF viewport moved by
+     * it; 0: unchanged), and for the motion-vector pass one byte per entry of the segment: nonzero = the entry moves with
+     * the camera (the static world) - its motion is the camera's, taken from the depth instead: not drawn */
+    float jx, jy;
+    const uint8_t* mv_skip;
 } r2_exec_in;
 enum { R2X_BATCH = 1, R2X_STATE = 2 };
 

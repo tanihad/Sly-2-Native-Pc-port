@@ -211,6 +211,13 @@ picture), `PS2_MFT_LOG=<n>` (why frames stay on the grid), `PS2_MFT_NOROV=1` (fr
 grid), `PS2_R2_MV=0` (no previous matrices on the EE). With `PS2_R2_STATS=1` a line `mft: ... modern frames, exact
 (reasons), ...` every 300 VBlanks.
 
+`graphics.taa` = off (default) | on (upscale, live, gpu renderer, modern frames; notes/taa.md): temporal anti-aliasing -
+each frame's 3D jittered by a sub-pixel offset and blended with the reprojected earlier frames, on top of `msaa` (works
+with msaa off too); with a render scale below 100 % it also rebuilds the output's resolution (temporal upscaling). Not
+part of the presets (they keep whatever the player chose). Retro: none (its frames are on the exact grid). Menu: Graphics >
+Temporal anti-aliasing (Off / On), disabled outside Modern percentage scales. Environment: `PS2_TAA=0|1` (renderer;
+wins over the file), the tuning switches in notes/taa.md.
+
 `[controls]` (bindings, vibration, dead zones, camera inversion, light bar) belongs to runtime/input.c:
 settings.c accepts its keys without parsing them, and input.c reads the section with
 `settings_read_section` and writes it with `settings_set` (keys and values: notes/controls.md). It

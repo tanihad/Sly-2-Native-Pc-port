@@ -171,6 +171,12 @@ static int light_proj(float view[4], float z[2]) {
     view[1] = ((xo - 8.0f - f->bx) / f->ax - oxy[0]) / fxy[0];
     view[2] = 16.0f / (M.osy * f->ay) / fxy[1];
     view[3] = ((yo - 8.0f - f->by) / f->ay - oxy[1]) / fxy[1];
+    {                                    /* (upscale) a TAA frame's picture pixel p shows the scene at p - jitter */
+        float jx, jy;
+        taa_jit_pic(&jx, &jy);
+        view[1] -= jx * view[0];
+        view[3] -= jy * view[2];
+    }
     /* GS Z = bz + az (a + b / w) = d 2^20 -> 1 / w = (d 2^20 - bz - az a) / (az b) */
     z[0] = 1048576.0f / (f->az * b);
     z[1] = -(f->bz + f->az * a) / (f->az * b);

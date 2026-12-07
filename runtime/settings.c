@@ -46,6 +46,7 @@ static const char* const n_lighting[] = { "original", "enhanced" };   /* (light)
 static const char* const n_textures[] = { "original", "enhanced" };   /* (tex) */
 static const char* const n_look[] = { "faithful", "retro", "reimagined" };   /* (menu) */
 static const char* const n_intro[] = { "show", "skip" };   /* (fastload) */
+static const char* const n_taa[] = { "off", "on" };   /* (upscale) */
 
 #define OFF(f) ((int)offsetof(ps2_settings_t, f))
 #define BOOL_(sec, key, f, flags, apply, def) { sec, key, SET_BOOL, flags, apply, OFF(f), 0, 1, def, NULL, NULL, NULL }
@@ -92,6 +93,8 @@ static const settings_opt opts[] = {
     /* (r2-m8) multisampling of modern frames */
     ENUM_("graphics", "msaa", msaa, SET_LIVE | SET_PRESET | SET_GPU, SET_APPLY_GFX, n_msaa, SETTINGS_MSAA_N, SETTINGS_MSAA_4X,
           "1x=0|none=0|0=0|1=0|2=1|4=2|8=3", NULL),
+    /* (upscale) temporal anti-aliasing of modern frames (gpu_taa.h; PS2_TAA=0|1 overrides it in the renderer) */
+    ENUM_("graphics", "taa", taa, SET_LIVE | SET_GPU, SET_APPLY_GFX, n_taa, 2, 0, "0=0|1=1|false=0|true=1|no=0|yes=1|temporal=1", NULL),
     /* (light) Enhanced lighting of modern frames (gpu_light.h; PS2_LIGHT=0|1 overrides it in the renderer) */
     ENUM_("graphics", "lighting", lighting_enhanced, SET_LIVE | SET_PRESET | SET_GPU, SET_APPLY_GFX, n_lighting, 2, 1,
           "off=0|on=1|0=0|1=1|ps2=0|modern=1", NULL),
@@ -783,6 +786,9 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
         "render_scale = %s\n"
         "; Modern rendering: multisampling (anti-aliasing): off, 2x, 4x (default) or 8x.\n"
         "msaa = %s\n"
+        "; Modern rendering: temporal anti-aliasing, off (default) or on: smoother, steadier edges from several frames (works\n"
+        "; with MSAA too); below 100%% render scale it also rebuilds the screen's full resolution (more frames per second).\n"
+        "taa = %s\n"
         "; Modern rendering: lighting. enhanced (default: soft shadowing in corners and creases, a glow around lamps and\n"
         "; other bright lights) or original (the game's own lighting, unchanged). Environment: PS2_LIGHT=0|1\n"
         "lighting = %s\n"
@@ -836,7 +842,7 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
         s->aspect_w, s->aspect_h, T(0, "display", "hud"), T(1, "display", "monitor"), T(16, "display", "fullscreen_refresh"), T(18, "display", "frame_rate"),
         T(28, "display", "hdr"), T(29, "display", "hdr_paper_white"), T(30, "display", "hdr_peak"),
         SETTINGS_PRESET_ULTRA_PCT, settings_preset_names[settings_detect_preset(s)], n_look[s_in->look >= 0 && s_in->look < SETTINGS_LOOK_N ? s_in->look : 0], T(2, "graphics", "renderer"), T(3, "graphics", "pacing"), T(17, "graphics", "vsync"),
-        T(24, "graphics", "renderer_mode"), T(4, "graphics", "render_scale"), T(25, "graphics", "msaa"), T(26, "graphics", "lighting"), T(27, "graphics", "textures"), T(6, "graphics", "outlines"), T(7, "graphics", "filters"),
+        T(24, "graphics", "renderer_mode"), T(4, "graphics", "render_scale"), T(25, "graphics", "msaa"), T(31, "graphics", "taa"), T(26, "graphics", "lighting"), T(27, "graphics", "textures"), T(6, "graphics", "outlines"), T(7, "graphics", "filters"),
         T(8, "graphics", "motion_blur"), T(9, "graphics", "flicker_filter"), T(10, "graphics", "interlacing"),
         T(11, "graphics", "scaler"),
         T(12, "audio", "master"), T(13, "audio", "music"), T(14, "audio", "effects"), T(15, "audio", "background"), T(5, "audio", "speakers"),

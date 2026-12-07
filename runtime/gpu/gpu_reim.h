@@ -1093,6 +1093,7 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
     rks[2] = shkey ? 0.0f : -1.0f;       /* (2: no key light in front: no shafts) */
     rks[3] = re_x(8, 1) ? RE.fire_k : 0.0f;
     rptaa[1] = re_x(2, 1) ? RE.cas : 0.0f;   /* (2) the sharpening */
+    if (taa_owns_sharpen()) rptaa[1] = 0.0f;  /* (upscale) TAA sharpens after its resolve instead (not the jittered input) */
     int have_world = proj && S->pv_ok;
     if (have_world) {
         const float* pv = S->pv;
@@ -1101,6 +1102,14 @@ static void reim_post(mtarget* c, mtarget* z, int pc) {
         float xo = (float)(LT.xyo & 0xFFFFu), yo = (float)(LT.xyo >> 16);
         rndc[0] = 16.0f / (M.osx * f->ax); rndc[1] = (xo - 8.0f - f->bx) / f->ax;
         rndc[2] = 16.0f / (M.osy * f->ay); rndc[3] = (yo - 8.0f - f->by) / f->ay;
+        {                                /* (upscale) a TAA frame's picture pixel p shows the scene at p - jitter: every pass
+                                            rebuilding positions from the depth, the masks drawn from the camera and the
+                                            histories' reprojection (pndc) follow it */
+            float jx, jy;
+            taa_jit_pic(&jx, &jy);
+            rndc[1] -= jx * rndc[0];
+            rndc[3] -= jy * rndc[2];
+        }
         float c3 = pv[3] * pv[3] + pv[7] * pv[7] + pv[11] * pv[11];
         float a = (pv[2] * pv[3] + pv[6] * pv[7] + pv[10] * pv[11]) / c3;
         rzab[0] = a; rzab[1] = pv[14] - a * pv[15];

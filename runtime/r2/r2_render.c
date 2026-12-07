@@ -602,7 +602,8 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
         R.tcb_set = 1;
     }
     r2g_bind_targets_native(R.d, in->rtv, in->dsv);
-    r2g_viewport(R.d, -8192.0f, -8192.0f, 16384.0f, 16384.0f);   /* (the REF viewport of mixed frames: d3d pixels = NDC * 8192) */
+    /* (the REF viewport of mixed frames: d3d pixels = NDC * 8192; (upscale) moved by a TAA frame's jitter) */
+    r2g_viewport(R.d, -8192.0f + (in->mft ? in->jx : 0.0f), -8192.0f + (in->mft ? in->jy : 0.0f), 16384.0f, 16384.0f);
     if (in->dbg_cull) r2g_scissor(R.d, 0, 0, 0, 0);
     else if (in->mft)                    /* (r2-m8) native pixel x covers d3d [x s, (x + 1) s): the pixels whose centres are inside */
         r2g_scissor(R.d, (int)ceilf(o->sc[0] * in->sx - 0.5f), (int)ceilf(o->sc[1] * in->sy - 0.5f),
@@ -719,6 +720,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                         (uint8_t)(((st >> 12) & 1) ? R2G_CULL_FRONT : R2G_CULL_NONE) };
         if (in->mv) {                    /* (r2-m8) the motion vectors: pass A, its own depth surface passes, two channels */
             if (((st >> 13) & 1) || (d->mode & 3)) continue;
+            if (in->mv_skip && d->entry < o->nent && in->mv_skip[d->entry]) continue;   /* (upscale: moves with the camera) */
             r2g_state sm = { 0, 3, R2G_Z_GEQUAL, 0, s.cull };
             r2g_bind_pipe(R.d, R.mvpipe);
             r2g_bind_state(R.d, &sm);
