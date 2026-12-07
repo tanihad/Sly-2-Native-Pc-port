@@ -1,6 +1,6 @@
 # WIP: smoother, more detailed characters in Reimagined (branch next/chars, worktree sly2-worktrees\chars, from main 51d47d9)
 
-**Status: in progress**
+**Status: complete** (2026-12-07; design, numbers and gates: notes/reimagined.md "Smoother characters")
 
 **Goal**: (A) characters' faceted silhouettes smoothed on the GPU under Reimagined (tessellation with smooth normals,
 cel outlines kept aligned, no cracks / swelling / shimmer; kill switch + Quality Low = off); (B) research only: is a
@@ -30,20 +30,13 @@ different AI model clearly better for character textures (no downloads).
   fidelity. Verdict: no new model needed (x4plus + the game's restore / clarity is the best on disk; the faceting is the
   geometry - part A).
 
-## In progress
-- Main (8cd7f3b: hdr, hudhd, charshadow, water) merged (7f99e78): conflicts in gfx.c, gpu_exec.c (R8P bits: R8P_TESS is
-  now 65536, 16384 = hdr, 32768 = hudhd), r2_render.h, notes. Charshadow's per-frame map split (shadow_sel / shadow_lit)
-  keeps characters' casters flat (sub-pixel in the map); the game-lit mask (sel 3) stays tessellated.
-- Cost on a quiet GPU (before the merge, ep1 hub, Sly close, A/B, PS2_GPU_PROF=2): total 7.44 -> 8.22 ms: r2 +0.34 (PS
-  invocations +0.8 %, primitives 84.5k -> 128k), ff-line +0.32 (outline lines 2.2k -> 7.1k), reim-smap +0.08. Over budget
-  -> defaults made cheaper (High: tolerance 0.8 px, max factor 4; outline segments <= 3, tolerance 0.2 GS px). Re-measure.
-- Merged tree: run_tests 16/16; shaders: main's 356 byte-identical + 5 new. Correctness gates running (scratchpad
-  correct.ps1: units, gpu_diff_all, m9_exact, r2_sweep Faithful + Reimagined).
-
-## Next
-1. After correctness: timed gates under the lock (scratchpad gates.ps1 with all steps: cost, stability warm / cold,
-   shadow gate -Runs 3, gfx_stress -Cold). If cost still > 0.4 ms: lower further (Medium-like factors on High).
-2. Notes numbers (notes/reimagined.md "Smoother characters"), report.
+## Final
+- Merged main 0003e21 (prepall) after 8cd7f3b (hdr, hudhd, charshadow, water). Gates on the merged code all pass:
+  run_tests 16/16, units 28/28, shaders byte-identical (356 + 5 new), gpu_diff_all 28/28, m9_exact S1+S3 -Game identical,
+  r2_sweep Faithful 9/9 + Reimagined 4/4, stability warm + cold, shadow gate x3, gfx_stress -Cold.
+- Cost (owner's settings, A/B, lock): ep1 hub (Sly close) +0.41 ms, m2 boardroom (several characters) +0.30 ms.
+- Part B: no new model needed.
+- Traps: tf checks give NO DATA when the PC is loaded (both exes); rerun quiet. PS2_GPU_AB_R8 bit for tess is 65536.
 ## Findings / traps
 - R2 vertices are final GS screen positions from VU-exact arithmetic (w = 1, noperspective); the outline lines are
   produced on the EE (r2_outline.c, the outline program in C) from separate winged-edge lists {a, v0, v1, b} and drawn

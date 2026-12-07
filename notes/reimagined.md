@@ -595,12 +595,12 @@ PS invocations change by < 1 % (the pixels are the same; the cost is the hull / 
 first version (High: 0.35 px, up to 8 segments, outline lines up to 4 per edge) cost +0.78 ms in the ep1 scene (outline
 lines 2.2k -> 7.1k, +0.32 ms alone): the defaults were relaxed to the table's values with no visible difference at 1440p.
 
-**Gates** (code of the final merge with main 0003e21): run_tests 16/16; unit suites 28/28 (shot needs a quiet PC);
+**Gates** (code of the merge with main 0003e21, 1420af8; the cost, -Cold stability and shadow gate runs on the merge with 8cd7f3b, the same tessellation code): run_tests 16/16; unit suites 28/28 (shot needs a quiet PC);
 compiled shaders: main's 356 byte-identical, 5 new (Faithful / Retro unchanged; the CPU side only fills the unused vertex
 word and a position table); gpu_diff_all 28/28; m9_exact S1 + S3 -Game all identical; r2_sweep Faithful ep1 / ep3 /
-m2_boardroom tfo, tfb, mf 9/9 and Reimagined ep1 / m2_boardroom tfo, mf 4/4; reim_stability_gate warm PASS (orbit 0.957x,
-trees 1.031x) and -Cold PASS (0.936x, 1.051x); reim_shadow_gate -Runs 3 PASS (world 0.449x, characters 0.589x, stacked
-2.33 -> 0.32 %); gfx_stress_gate -Cold PASS (1882 changes, 0 crashes).
+m2_boardroom tfo, tfb, mf 9/9 and Reimagined ep1 / m2_boardroom tfo, mf 4/4; reim_stability_gate warm PASS (orbit 0.955x,
+trees 1.015x) and -Cold PASS (0.936x, 1.051x); reim_shadow_gate -Runs 3 PASS (world 0.449x, characters 0.589x, stacked
+2.33 -> 0.32 %); gfx_stress_gate -Cold PASS (1420 changes, 0 crashes). EE capture +0.05 ms per frame (outline curves).
 ### B. Character textures: anime 6B vs x4plus vs prefilters (research)
 
 The 19 character textures of the ep1 safehouse (Sly, Bentley, Murray; 32x16 .. 256x128) dumped from a run (PS2_TEX_DUMP=1
