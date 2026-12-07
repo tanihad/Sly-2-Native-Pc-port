@@ -10,6 +10,13 @@ last level's AI lists are done. Boot -> title 34-48 s -> 4.1-4.4 s. Level loads 
 load. Loading-screen pictures no longer hold the EE when the presenter lags (runtime/fastload.c, PS2_FASTLOAD=0). Load
 timeline PS2_LOAD_LOG=1, scripts/load_times.ps1; details and table notes/loading.md. Owner decision: a 2x wipe option.
 
+**2026-12-07: all seven parallel jobs merged** - integ (gates on the combined 2bfbd34 green, hdr_check fix d54eb60),
+fastload (intro skip, Options > Display), mips (Reimagined only: Faithful keeps its sampling unless PS2_TEX_MIPS_F=1, the
+owner's "Faithful stays as is"), chars (tessellation, A/B 65536), animsmooth (frame pacer above 60 fps), upscale (TAA option,
+off by default, A/B moved to 131072). Merge fix: settings.c writer slot t[31] was taken by both intro and taa (input suite
+caught it). Test build 0.1.1453 in dist. Owner decisions open: Sly-mask wipe 2x option, DLSS SDK download (RTX only, ~2
+agent-days), 67% + TAA in the Low preset, water on harbours / lakes, HDR default, turning on VRR on his monitor.
+
 **2026-12-05: merged next/prepall into main** (below); run_tests on the combined tree, dist rebuilt for the owner.
 
 **2026-12-05: resumed integ (combined gates on 2bfbd34), chars, prepall; owner picked four more, launched in parallel from
