@@ -77,13 +77,17 @@ float4 ps_taa_prep(float4 pos : SV_Position) : SV_Target {
     return float4(su - ps, iw, 0.5);
 }
 
+SamplerState t_lin : register(s0);
 Texture2D<float4> t_prep : register(t46);
 // (8 x 8 tiles) a moving entry's pixel within 6 pixels of the tile: only there may an exact draw take its motion
 float4 ps_taa_tiles(float4 pos : SV_Position) : SV_Target {
-    int2 T = int2(pos.xy) * 8 - 6, mx = int2(t_ren.xy) - 1;
-    [loop] for (int y = 0; y < 20; y++)
-        [loop] for (int x = 0; x < 20; x++)
-            if (t_prep.Load(int3(clamp(T + int2(x, y), int2(0, 0), mx), 0)).w > 0.75) return float4(1, 1, 1, 1);
+    // (2 x 2 texels a gather: 100 gathers for the 20 x 20 texels; outside the surface the clamp repeats the edge)
+    float2 T = (floor(pos.xy) * 8.0 - 6.0 + 1.0) * t_ren.zw;
+    [loop] for (int y = 0; y < 10; y++) {
+        float4 acc = 0.0;
+        [unroll] for (int x = 0; x < 10; x++) acc = max(acc, t_prep.GatherAlpha(t_lin, T + float2(x, y) * 2.0 * t_ren.zw));
+        if (max(max(acc.x, acc.y), max(acc.z, acc.w)) > 0.75) return float4(1, 1, 1, 1);
+    }
     return float4(0, 0, 0, 0);
 }
 Texture2D<float4> t_tiles : register(t47);
@@ -115,7 +119,6 @@ Texture2D<float4> t_pic : register(t42);
 Texture2D<float4> t_hist : register(t43);
 Texture2D<float4> t_mot : register(t44);
 Texture2D<float4> t_motp : register(t45);
-SamplerState t_lin : register(s0);
 // (PS2_TAA_STATS=1) how far the result moved from the current frame (luma): pixels, > 16 / 255, > 32 / 255 - all, and those
 // moving with an entry (characters) - read back by gpu_taa.h: the history's trails / smear in numbers
 RWByteAddressBuffer t_stat : register(u1);
