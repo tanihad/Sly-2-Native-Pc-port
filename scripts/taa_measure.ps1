@@ -64,7 +64,7 @@ $n = @(Get-ChildItem $d -Filter 'frame_*.bmp' -ErrorAction SilentlyContinue).Cou
 Select-String -Path (Join-Path $d 'run.log') -Pattern 'taa:' -ErrorAction SilentlyContinue | Select-Object -Last 1 | ForEach-Object { "  $($_.Line.Trim())" }
 Select-String -Path (Join-Path $d 'run.log') -Pattern 'taa-stats:' -ErrorAction SilentlyContinue | Select-Object -Last 3 | ForEach-Object { "  $($_.Line.Trim())" }
 if ($Mode -eq 'cost') {
-    Select-String -Path (Join-Path $d 'run.log') -Pattern 'ab-gpu|ab-worst' | ForEach-Object { "  $($_.Line.Trim())" }
+    Select-String -Path (Join-Path $d 'run.log') -Pattern 'ab-gpu|ab-worst|prof: ' | ForEach-Object { "  $($_.Line.Trim())" }
     Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
     exit 0
 }

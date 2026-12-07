@@ -58,7 +58,33 @@ B on). Profiling category "taa" (PS2_GPU_PROF).
 
 ## Results
 
-(below)
+Owner's settings (2560 x 1440, 100 %, MSAA 2x, thin outlines, modern filters, motion blur off, Reimagined, enhanced),
+120 fps, RTX 4060 Ti shared with other jobs' games. In-run A/B (A = MSAA 2x alone, B = TAA + MSAA 2x unless noted), phase
+60 pictures, the first 30 after a switch left out. Flicker = reversals per 1000 blocks / motion (lower is steadier);
+ratio B / A. Detail = mean |Laplacian| (lower is softer).
+
+| path | 8x8 thr 3 | 8x8 thr 12 | 2x2 thr 6 (edge shimmer) | 2x2 thr 16 | detail A -> B |
+|---|---|---|---|---|---|
+| orbit (Sly runs, camera orbits fast) | 1.03x | 1.11x | 1.03x | 1.04x | 7.58 -> 6.34 (0.84x) |
+| trees (walk into the trees' shadows) | 0.88x | 0.91x | 0.80x | 0.81x | 7.13 -> 5.52 (0.77x) |
+| orbit, B = 67 % + TAA + MSAA 2x | 1.02x | 1.10x | 0.99x | 1.01x | 7.60 -> 4.60 (0.61x) |
+
+Ghosting (PS2_TAA_STATS, B phases): the result differs from the frame itself by > 32 luma on 0.03-0.07 % of pixels
+(orbit 0.07 / 0.20 % in its fastest part), on moving characters' pixels 0.1-1.1 % (> 16: 0.4-4.3 %) - short edges of
+the clamp, no visible trails in the pictures checked.
+
+Before the tuning (current frame re-sampled at the jitter, share 0.1, sharpening 0.6): detail halved (7.2 -> 3.3), the
+same flicker ratios: too soft. Tuning runs (orbit): no re-sampling + share 0.12 / 0.35 + sharpening 0.8 = detail 0.85x at
+the same flicker; gamma 1.0 + sharpening 1.0 diverged (the sharpening's divisor reaches 0 above 0.9: capped).
+
+Cost (in-run A/B, GPU time per picture, 165 fps, orbit; the GPU shared, A ~5.8-8.7 ms):
+
+| B against A (100 % MSAA 2x) | GPU ms A | GPU ms B | B - A |
+|---|---|---|---|
+| TAA + MSAA 2x | 6.09 | 6.86 | +0.78 (+0.74 earlier in the run) |
+| TAA, no MSAA (PS2_TAA_NOMSAA=1) | 8.42 | 9.05 | +0.63 |
+| 67 % + TAA + MSAA 2x (PS2_TAA_SCALE=67) | 6.63 | 5.65 | -0.99 (-15 %, ~ +17 % fps GPU-bound) |
+| 75 % + TAA + MSAA 2x | 5.88 | 5.29 | -0.60 (-10 %) |
 
 ## FSR 2/3, DLSS, XeSS (evaluated, nothing downloaded)
 
