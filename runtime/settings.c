@@ -712,7 +712,7 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
     const ps2_settings_t* s = &own;
     char disc[sizeof s->disc + 2];
     char win[256] = "";
-    char t[32][24];
+    char t[33][24];
 #define T(n, sec, key) text_of(s, sec, key, t[n], sizeof t[0])
     if (s->win_w > 0)
         snprintf(win, sizeof win, "x = %d\ny = %d\nwidth = %d\nheight = %d\nmaximized = %s\n", s->win_x, s->win_y,
@@ -846,7 +846,7 @@ int settings_format(const ps2_settings_t* s_in, char* out, size_t cap) {
         T(8, "graphics", "motion_blur"), T(9, "graphics", "flicker_filter"), T(10, "graphics", "interlacing"),
         T(11, "graphics", "scaler"),
         T(12, "audio", "master"), T(13, "audio", "music"), T(14, "audio", "effects"), T(15, "audio", "background"), T(5, "audio", "speakers"),
-        ini_value(s->disc, disc, sizeof disc), T(21, "game", "invert_binocucom"), T(23, "game", "invert_turret"), T(31, "game", "intro"), T(22, "window", "show_fps"), win, SETTINGS_VERSION);
+        ini_value(s->disc, disc, sizeof disc), T(21, "game", "invert_binocucom"), T(23, "game", "invert_turret"), T(32, "game", "intro"), T(22, "window", "show_fps"), win, SETTINGS_VERSION);
 #undef T
 }
 
