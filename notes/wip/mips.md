@@ -1,6 +1,6 @@
 # wip: mips (sharper, non-shimmering distant surfaces)
 
-Status: in progress. Branch next/mips (worktree C:\Users\tanih\Projects\sly2-worktrees\mips, from main 8cd7f3b).
+Status: complete. Branch next/mips (worktree C:\Users\tanih\Projects\sly2-worktrees\mips, from main 8cd7f3b).
 
 **Goal**: distant ground / roofs / walls stop shimmering in motion (mips + anisotropic), no blur up close, <= +0.3 ms;
 Reimagined surely, Faithful only a pure sampling-quality change, Retro off.
@@ -55,11 +55,12 @@ Reimagined surely, Faithful only a pure sampling-quality change, Retro off.
 - Merged main 0003e21 (prepall) -> 48e48b1; rebuilt; run_tests 16/16, units 27/28 (shot: "picture content" flake),
   gpu_diff_all 28/28, m9_exact all identical.
 
-## In progress
+- Final (merged tree 48e48b1 + 3e27c08 r2_sweep -TfSeconds): r2_sweep Faithful 9/9 and Reimagined 9/9 (tf with
+  -TfSeconds 600), reim_stability_gate -Cold PASS, warm PASS on rerun (0.939x / 1.013x; the first merged warm run
+  failed trees 1.59x with 245 pictures while a sweep shared the GPU), tex_pop PASS, shadow -Runs 3 PASS, gfx_stress
+  -Cold PASS. Notes: notes/enhanced-textures.md "Distant surfaces", notes/settings.md (aniso by Quality).
 
-- On the merged tree: r2_sweep both looks (build\mips\correct.ps1 -> correct.log), locked gates again
-  (build\mips\batch.ps1 -> batch2.log; waits for the contested lock).
+## Owner decisions
 
-## Next
-
-1. Gates line in notes/enhanced-textures.md, Status complete, clean build dir (keep build\rel\sly2.exe).
+- Faithful gets the new sampling too (pure sampling change); PS2_TEX_MIPS_F=0 would keep Faithful at 0.1.1359.
+- Quality -> anisotropic: Low off, Medium 8x, High / Ultra / Custom 16x.

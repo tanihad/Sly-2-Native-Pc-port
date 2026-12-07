@@ -254,6 +254,14 @@ GPU per picture 6.093 -> 6.064 ms (-0.03), p99 9.04 -> 8.98 ms (coarser levels r
 pass costs only while images are built (36 instead of 16 loads per mip texel, on a third of the texels). Video memory
 unchanged (tex_pop_gate: images 199 MB, maps 50 MB, BC7 219 + 219 MB, as before).
 
+**Gates** (merged with main 0003e21): run_tests 16/16; units 27/28 (`shot`: "picture content" of a picture at pad frame
+300 on the loaded PC - the known flake, as on main); gpu_diff_all 28/28; m9_exact S1 + S3 -Game all identical;
+r2_sweep ep1 / ep3 / m2_boardroom x tfo, tfb, mf: Faithful 9/9, Reimagined 9/9 (the tf runs need r2_sweep's new
+-TfSeconds 600 while other jobs load the GPU: without it they starve and report NO DATA); reim_stability_gate -Cold PASS
+(orbit 0.891x, trees 0.914x), warm PASS (orbit 0.939x, trees 1.013x; a first warm run failed trees 1.59x with only 245 pictures while a sweep shared the GPU, rerun alone); tex_pop_gate PASS (0 visible swaps); reim_shadow_gate -Runs 3 PASS
+(stacked 2.32 -> 0.33 %, world 0.61x, character 0.622x); gfx_stress_gate -Cold PASS (1798 changes, 0 crashes). Before
+the merge the same gates passed (stability warm orbit 0.948x / trees 1.04x).
+
 **Known limits**: the HUD, text, menus and particles keep the PS2's sampling (by design); Reference / integer-grid frames
 (Modern with an exact multiple, menus, loading screens) are never enhanced; FST (fixed-point UV) exact triangles and
 region-addressed or nearest-filtered textures keep the original sampling; textures that change content twice within 30 s
