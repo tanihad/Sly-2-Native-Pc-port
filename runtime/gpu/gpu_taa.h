@@ -19,7 +19,8 @@
  *   history  RGBA16F at the output resolution; reset after a size change, a frame without TAA, a camera cut (pixels
  *            whose history left the picture).
  *   config   gpu_taa_config (gfx.c: graphics.taa); PS2_TAA=0|1 wins. Tests: PS2_TAA_ALPHA (the current frame's share,
- *            0.1), PS2_TAA_ALPHA_MOVE (its share at 16 px / frame of motion, 0.25), PS2_TAA_GAMMA (clip width, 1.25),
+ *            0.12), PS2_TAA_ALPHA_MOVE (its share at 16 px / frame of motion, 0.35), PS2_TAA_GAMMA (clip width, 1.25),
+ *            PS2_TAA_DEJIT=1 (the current frame re-sampled at the jitter: softer),
  *            PS2_TAA_SHARP (0..1), PS2_TAA_JLINES=1, PS2_TAA_DILATE=0, PS2_TAA_MVALL=1 (the motion pass draws every entry),
  *            PS2_TAA_DBG=1 (motion classes) / 2 (history rejected), PS2_TAA_LOG=1. In-run A/B: PS2_GPU_AB=<frames>
  *            PS2_GPU_AB_R8=65536 (off in A phases, on in B). */
@@ -75,12 +76,13 @@ static void taa_env(void) {
     e = getenv("PS2_TAA_JLINES"); TA.jlines = e && *e == '1';
     e = getenv("PS2_TAA_DILATE"); TA.dilate = !(e && *e == '0');
     e = getenv("PS2_TAA_MVALL"); TA.mvall = e && *e == '1';
-    e = getenv("PS2_TAA_DEJIT"); TA.dejit = !(e && *e == '0');   /* (0: the current frame's pixel as drawn, not re-sampled) */
+    e = getenv("PS2_TAA_DEJIT"); TA.dejit = e && *e == '1';   /* (1: the current frame re-sampled where the jitter put the
+                                                                   scene - softer; default: the pixel as drawn) */
     e = getenv("PS2_TAA_DBG"); TA.dbg = e && *e ? atoi(e) : 0;
     e = getenv("PS2_TAA_LOG"); TA.log = e && *e ? atoi(e) : 0;
     e = getenv("PS2_TAA_STATS"); TA.stats = e && *e == '1';
-    TA.alpha = lt_envf("PS2_TAA_ALPHA", 0.1f);
-    TA.alpha_mv = lt_envf("PS2_TAA_ALPHA_MOVE", 0.25f);
+    TA.alpha = lt_envf("PS2_TAA_ALPHA", 0.12f);
+    TA.alpha_mv = lt_envf("PS2_TAA_ALPHA_MOVE", 0.35f);
     TA.gamma = lt_envf("PS2_TAA_GAMMA", 1.25f);
     TA.sharp = lt_envf("PS2_TAA_SHARP", -1.0f);   /* (-1: the look's default, taa_sharp) */
     TA.dis_tol = lt_envf("PS2_TAA_DIS", 0.08f);   /* disocclusion: the history's depth differs by more than this share */
@@ -235,8 +237,8 @@ static const uint8_t* taa_skip(const gpu_front_frame_data* fd, const gpu_fop_r2*
 }
 
 static float taa_sharp(void) {
-    if (TA.sharp >= 0.0f) return TA.sharp;
-    return lt_reim() ? 0.6f : 0.35f;     /* (Reimagined: its own sharpening moves here - after the resolve, not before it) */
+    if (TA.sharp >= 0.0f) return TA.sharp > 0.9f ? 0.9f : TA.sharp;   /* (above 0.9 the sharpening's divisor nears 0) */
+    return lt_reim() ? 0.8f : 0.6f;     /* (Reimagined: its own sharpening moves here - after the resolve, not before it) */
 }
 /* (Reimagined's composite) its contrast-adaptive sharpening off while TAA sharpens after the resolve instead */
 static int taa_owns_sharpen(void) { return TA.on; }
