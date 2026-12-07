@@ -20,24 +20,24 @@ gpu_reim.h. Environment `PS2_TAA=0|1` wins over the file (0 = the kill switch: n
   characters, moving props (~140 draws a frame instead of ~1100). Everything else gets the camera's motion from its depth
   (`ps_taa_prep`: surface position - jitter + depth -> ndc -> last frame's clip through the camera matrix pair most unlit
   entries share, `taa_camera`). Exact draws with no vector (outlines, particles) beside a moving entry at its depth
-  (2 %) take its vector (`ps_taa_dilate`, up to 4 picture pixels): an outline moves with its character.
+  (2 %) take its vector (taa.hlsl `taa_motion` inside the resolve, up to 4 picture pixels, only in 8 x 8 tiles with a moving entry near: `ps_taa_tiles`): an outline moves with its character.
 - **Resolve** (`taa_post`, right after `light_post` at the resolve point - after the Enhanced / Reimagined post pass, before
   the HUD): the current picture sampled where the jitter put the scene (Catmull-Rom at p + jitter), the history
   (RGBA16F, output resolution) reprojected with the motion of the closest render pixel in 3 x 3 (Catmull-Rom), clipped to
   the 3 x 3 neighbourhood (YCoCg, mean +- 1.25 sigma inside min / max), rejected where it left the picture, was behind
   last frame's camera, or where last frame's 1 / w there differs by more than 8 % (disocclusion; 2 x 2 best match).
-  Current-frame share 0.1 still, up to 0.25 at 16 px / frame of motion; luma-weighted blend. Then contrast-adaptive
-  sharpening of the result onto the picture (RGB only: the picture's alpha byte is the GS's, the HUD's blending reads it).
+  The current frame is the pixel as drawn (PS2_TAA_DEJIT=1: re-sampled where the jitter put the scene - softer);
+  its share 0.12 still, up to 0.35 at 16 px / frame of motion; luma-weighted blend. Then contrast-adaptive sharpening of the result onto the picture (RGB only: the picture's alpha byte is the GS's, the HUD's blending reads it).
 - **Reimagined / Enhanced passes with their own history** (shadows' shtaa, water's wtaa) and every pass rebuilding positions
   from the depth: their picture -> ndc mapping takes the jitter (`taa_jit_pic`: rndc in reim_post, light_proj's view), so
   rebuilt positions, the masks drawn from the camera (game-lit, water) and their reprojection (pndc stored per frame) stay
   consistent - no double-jitter shimmer. Reimagined's own sharpening (RE.cas, on the jittered input) is off while TAA runs;
-  TAA sharpens after its resolve instead (0.6 in Reimagined, 0.35 in Faithful).
+  TAA sharpens after its resolve instead (0.8 in Reimagined, 0.6 in Faithful; at most 0.9).
 - **History reset**: a size change, any grid frame, a game frame with 3D that skipped the resolve (A/B phases, toggling).
 
 ## Switches (tests; not in the menu)
 
-`PS2_TAA=0|1`, `PS2_TAA_ALPHA` (0.1), `PS2_TAA_ALPHA_MOVE` (0.25), `PS2_TAA_GAMMA` (1.25), `PS2_TAA_SHARP` (0..1),
+`PS2_TAA=0|1`, `PS2_TAA_ALPHA` (0.12), `PS2_TAA_ALPHA_MOVE` (0.35), `PS2_TAA_DEJIT=1`, `PS2_TAA_STATS=1`, `PS2_TAA_NOMSAA=1` / `PS2_TAA_SCALE=<%>` (measurements: TAA frames without MSAA / at that render scale), `PS2_TAA_GAMMA` (1.25), `PS2_TAA_SHARP` (0..1),
 `PS2_TAA_JLINES=1`, `PS2_TAA_DILATE=0`, `PS2_TAA_MVALL=1` (motion pass draws every entry), `PS2_TAA_DIS` (0.08),
 `PS2_TAA_DIL` (0.02), `PS2_TAA_DBG=1` (motion classes: red moving entry, blue dilated, green camera, grey unknown, black
 none) / `2` (history rejected: magenta), `PS2_TAA_LOG=1`. In-run A/B: `PS2_GPU_AB=<frames> PS2_GPU_AB_R8=65536` (A off,
@@ -101,11 +101,24 @@ timestamps are the direct cost.
   (detail 0.61x): good for slower cards (the laptop), a possible Low preset later (owner decision).
 - A dedicated upscaler (DLSS below) would beat ours clearly on the upscaling case.
 
+## Gates (code of e437997, main 0003e21 merged)
+
+run_tests 16/16; 28 unit suites (menu 477 checks incl. the TAA row); gpu_diff_all 28/28; m9_exact S1+S3 -Game all
+identical; reim_stability_gate warm PASS (orbit 0.961x, trees 1.044x), warm with TAA PASS (0.936x / 1.028x), -Cold PASS
+(0.971x / 1.05x), -Cold with TAA PASS (0.995x / 1.0x); gfx_stress_gate -Cold PASS (1871 changes, 0 crashes);
+reim_shadow_gate -Runs 3 PASS (world 0.616x, characters 0.664x); with TAA on its ratio check FAILS (characters 0.886x >
+0.85) because TAA smooths both of its A/B shadow versions alike (and carries history across its phase switches): the
+absolute flicker with TAA is lower than without (world shadow 0.007-0.048 vs 0.055-0.059 per 1000, character light
+0.67-1.29 vs 1.16) - not a TAA regression, the gate's ratio is not meaningful with TAA on; r2_sweep ep1 / ep3 /
+m2_boardroom x tfo, tfb, mf: Faithful 9/9, Reimagined 9/9 (m2 tfo re-run PASS: its first run got no pictures, NO DATA).
+With graphics.taa off nothing is jittered and no TAA pass runs (m_jit = 0, the R2 viewport unchanged): the off path
+draws as main.
+
 ## FSR 2/3, DLSS, XeSS (evaluated, nothing downloaded)
 
 What any of them would get from us: the render-resolution colour before the HUD (the resolve point, as now), the depth
 (MS surface -> one sample: ps_taa_prep already picks the front-most), motion vectors in render pixels with the camera's
-motion filled in from the depth (ps_taa_prep / ps_taa_dilate's output is exactly that), the jitter (taa_frame_begin), a
+motion filled in from the depth (ps_taa_prep / taa_motion's output is exactly that), the jitter (taa_frame_begin), a
 reactive mask for particles (their draws are known: GPU_DF_PART) and the HUD drawn after - the same hook as taa_post.
 - **Request for the owner (only if he wants the better upscaler; nothing downloaded)**: "NVIDIA DLSS SDK", release
   "DLSS 310.9.16 SDK" (latest on the release page at the time of writing), official source

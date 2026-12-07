@@ -1,6 +1,6 @@
 # WIP: temporal anti-aliasing and upscaling (branch next/upscale, worktree sly2-worktrees\upscale, from main 8cd7f3b)
 
-**Status: in progress**
+**Status: complete** (2026-12-07; write-up and numbers: notes/taa.md)
 
 **Goal**: our own TAA for modern frames (jitter, reprojection with the motion vectors, clamping, disocclusion,
 sharpening, outlines crisp, HUD excluded, Reimagined histories stable) as an Options choice; temporal upscaling at render
