@@ -8,7 +8,7 @@
 
 /* (tex) how a material uses its texture (Enhanced textures, runtime/gpu/gpu_tex.h): CLAMP, TEX1, TEST, the GPU_R2D_* flags
  * and the pass (0 base, 1 highlight, 2 third) */
-typedef struct r2_tex_use { uint64_t clamp, tex1, test; uint32_t mflags, pass; } r2_tex_use;
+typedef struct r2_tex_use { uint64_t clamp, tex1, test; uint32_t mflags, pass, chr; } r2_tex_use;   /* (chars: chr = a skinned sub-batch's) */
 
 typedef struct {
     void* dev;                           /* ID3D11Device* */
@@ -61,6 +61,10 @@ typedef struct {
      * character, a copy of that, then the characters themselves - so a character never shadows itself */
     int shadow_lit;
     /* (water) shadow_sel 4: the water layers only (r2.h R2_MF_WATER), from the camera into the water mask (gpu_water.h) */
+    /* (chars) Look = Reimagined, smoother characters: the characters' draws through r2_tess.hlsl (Phong tessellation);
+     * tess_k = r2_tess_cb: weight scale, largest factor, tolerance (target pixels), -, debug. 0: off */
+    int tess;
+    float tess_k[8];
 } r2_exec_in;
 enum { R2X_BATCH = 1, R2X_STATE = 2 };
 

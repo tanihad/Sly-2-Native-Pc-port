@@ -637,6 +637,7 @@ typedef struct { ID3D11Resource* st; uint32_t w, h, frame, tex; uint64_t raw; } 
 static et_dj ET_dump[ET_DJ];
 extern int settings_user_path(const wchar_t* name, wchar_t* out, size_t cap) __attribute__((weak));   /* (settings.c; tools: none) */
 static uint64_t ET_dumped[8192];
+static uint8_t et_chr[TD_HASH];          /* (chars) the decoded entry was used by a skinned sub-batch: its hash goes to chars.txt */
 
 static int et_dump_seen(uint64_t raw, int enh) {   /* 1: already dumped (else marks it) */
     uint64_t k = raw ^ (uint64_t)enh * 0x9E3779B97F4A7C15ull;
@@ -704,6 +705,17 @@ static void et_dump_add(ID3D11Resource* st, uint32_t w, uint32_t h, int tex, uin
 
 /* the original image of entry idx (its decoded words, as they are now) */
 static void et_dump_orig(const et_ent* e) {
+    if (et_chr[e - ET.e] && !et_dump_seen(e->raw, 7)) {   /* (chars) character textures listed */
+        wchar_t dir[600];
+        if (settings_user_path && settings_user_path(L"textures", dir, 560)) {
+            CreateDirectoryW(dir, NULL);
+            wcscat(dir, L"\\dump");
+            CreateDirectoryW(dir, NULL);
+            wcscat(dir, L"\\chars.txt");
+            FILE* f = _wfopen(dir, L"a");
+            if (f) { fprintf(f, "%016llx\n", (unsigned long long)e->raw); fclose(f); }
+        }
+    }
     if (et_dump_seen(e->raw, 0)) return;
     uint32_t w = 1u << e->lw, h = 1u << e->lh;
     ID3D11Buffer* s = et_buf(w * h * 4u, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);

@@ -1266,6 +1266,7 @@ static struct {
      * phases (alternating every <frames> frames), and the GPU time is accumulated per phase (prof-ab lines) */
     int ab, ab_b, ab_skip, ab_ee;
     double ab_ms[2][PR_N], ab_tot[2];
+    uint64_t ab_inv[2][PR_N], ab_prims[2][PR_N];   /* (chars) PS2_GPU_PROF=2 with A/B: PS invocations, primitives per phase */
     uint32_t ab_n[2];
     /* (r8-perf) PS2_GPU_PROF_OPS_N=<n>: the op signatures of n frames from PS2_GPU_PROF_OPS on, averaged (only modern-frame-
      * target frames count when MFT is on: PS2_GPU_PROF_OPS_MFT=1); PS2_GPU_AB_R8=<mask>: only this task's features (R8P_*)
@@ -1298,6 +1299,7 @@ enum { R8P_R2BATCH = 1, R8P_LINEPIX = 2, R8P_SHADOW = 4, R8P_RESOLVE = 8, R8P_R2
        R8P_TEXBC = 8192 /* (tex-opt) PS2_TEX_BC7=2: the AI images' BC7 copies sampled in B phases (PS2_GPU_AB_R8=8192) */,
        R8P_HDR = 16384 /* (hdr) headless HDR measurements (PS2_HDR_HEADLESS): SDR in A phases, HDR in B (PS2_GPU_AB_R8=16384) */,
        R8P_HUDHD = R8P_HUDHD_BIT /* (hudhd) the sharp 2D layer: PS2_GPU_AB_R8=32768 */,
+       R8P_TESS = 65536 /* (chars) smoother characters (Reimagined): PS2_GPU_AB_R8=65536 compares them off / on in one run */,
        R8P_MIPS = 0x100000 /* (mips) the distant-surface sampling (LOD bias of the images and surface maps): 0.1.1359's in A
                             * phases, the new one in B (PS2_GPU_AB_R8=1048576) */ };
 static int r8p_mask = -1;                /* PS2_R8P=<mask>: the features on (default all) */
@@ -1478,6 +1480,7 @@ static void prof_end(void) {
     if (PR.ab > 0 && PR.ab_skip > 0) PR.ab_skip--;   /* (r2-m5b) the frames after a switch: in flight / the EE's lag */
     else if (PR.ab > 0) {                /* (r2-m7b) per A / B phase */
         for (int c = 0; c < PR_N; c++) PR.ab_ms[PR.ab_b][c] += f[c];
+        for (int c = 0; c < PR_N; c++) { PR.ab_inv[PR.ab_b][c] += fi[c]; PR.ab_prims[PR.ab_b][c] += fp[c]; }   /* (chars) */
         PR.ab_tot[PR.ab_b] += ft;
         PR.ab_hud[PR.ab_b] += fh;
         PR.ab_n[PR.ab_b]++;
@@ -1507,6 +1510,13 @@ static void prof_end(void) {
             if (PR.ab_ms[b][c] > 0) o += snprintf(line + o, sizeof line - (size_t)o, " %s %.3f", pr_names[c], PR.ab_ms[b][c] / PR.ab_n[b]);
         snprintf(line + o, sizeof line - (size_t)o, " | hud %.3f", PR.ab_hud[b] / PR.ab_n[b]);
         gpu_log("%s", line);
+        if (PR.on >= 2) {                /* (chars) the phase's PS invocations (M) / primitives (k) per frame */
+            o = snprintf(line, sizeof line, "prof-ab-stats %c:", 'A' + b);
+            for (int c = 0; c < PR_N && o < (int)sizeof line - 48; c++)
+                if (PR.ab_inv[b][c]) o += snprintf(line + o, sizeof line - (size_t)o, " %s %.3f/%.1f", pr_names[c],
+                                                   (double)PR.ab_inv[b][c] / PR.ab_n[b] / 1e6, (double)PR.ab_prims[b][c] / PR.ab_n[b] / 1e3);
+            gpu_log("%s", line);
+        }
     }
     if (PR.on >= 2) {                    /* per frame: PS invocations (M), samples passing depth (M), primitives (k) */
         o = snprintf(line, sizeof line, "prof-stats per frame (PS invocations M / samples passed M / primitives k):");
@@ -2325,6 +2335,7 @@ static uint32_t td_r2(void* user, uint64_t t0, const r2_tex_use* use) {
     if (e && e->ver == ver) {
         e->frame = TD.frame;
         if (eflags >= 0) et_use(e, tw, th, (uint32_t)eflags, eref);
+        if (use && use->chr && ET.dump) et_chr[e - TD.ent] = 1;   /* (chars, diagnostics: dump\chars.txt) */
         return e->base + 1;
     }
     if (e && e->frame == TD.frame) return 0;
@@ -2373,6 +2384,7 @@ static uint32_t td_r2(void* user, uint64_t t0, const r2_tex_use* use) {
     if (e->ver == 0xFFFFFFFFu) return 0;
     if (redec) et_decoded(e);            /* (tex) */
     if (eflags >= 0) et_use(e, tw, th, (uint32_t)eflags, eref);
+    if (use && use->chr && ET.dump) et_chr[e - TD.ent] = 1;   /* (chars, diagnostics) */
     return base + 1;
 }
 

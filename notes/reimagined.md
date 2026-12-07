@@ -530,3 +530,94 @@ mf: Faithful 9/9, Reimagined 9/9; reim_stability_gate warm PASS (orbit 1.014x, t
 - Waterfalls (view-dependent alpha, exact path) reflect nothing themselves (they are upright; their reflection in the
   pool shows).
 - The hidden shared water props cost ~0.06 ms where nothing is visible (no CPU-side visibility of the mask).
+
+## Smoother characters (branch next/chars, 2026-12-04)
+
+Owner's queue item 4: smoother, more detailed characters under Reimagined. Two parts: (A) the faceted, low-poly
+silhouettes smoothed on the GPU; (B) research only - would a different AI model give character textures more detail
+(nothing downloaded).
+
+### A. Phong tessellation of the characters (Look = Reimagined, Quality above Low)
+
+**What the data says** (PS2_CHARS_DUMP=<dir>,<vblank>: every skinned mesh and every native outline entry's batches before
+skinning): characters have 80..1076 triangles (Sly's body 1076, 539 distinct positions; strips and sub-batches copy
+vertices 3x). The cel outline program's winged-edge lists are **exactly the meshes' triangles** (669 of 669 etc.) at the
+same rest positions bit for bit, so one smooth normal per position serves both. A Phong bulge (alpha 1) at an edge's middle
+is median 0.65 % of the model's size, p90 1.4 % - several pixels on a close character at 1440p.
+
+**Mesh side** (runtime/r2/r2_mesh.c `r2_mesh_smooth`, at decode, every lit / skinned mesh): area-weighted face normals
+summed over every copy of a position (each distinct triangle once), packed with a weight into the vertex's spare word
+(r2_vtx.pad: s8 x, y, z + u8 weight). Weight 0 on open borders and non-manifold edges (another piece may meet there: those
+edges stay straight, no cracks between pieces) and fading out where the game's own normals of a position's copies are
+more than ~100 degrees apart (brims, soles, thin plates; PS2_REIM_TESS_CREASE=<deg>). Low-poly limbs are often
+flat-shaded (prism corners 60-90 degrees apart): those are exactly what should round, so the crease limit is high.
+**Which meshes**: the EE marks a mesh a character's (`r2_mesh_character`) when it is skinned or drawn in the characters'
+render class 11 (heads, hats, held props are rigid lit meshes there); only those are tessellated and only their
+positions go into the table the outlines look up.
+
+**GPU** (runtime/gpu/shaders/r2_tess.hlsl; r2gpu gained hull / domain stages): the R2 vertex shader as it is (VU-exact
+corners), plus the skinned object-space position and smooth normal in plain floats; the hull stage sets each edge's
+factor from the curve's bulge in target pixels (enough segments that the chord error stays under 1.2 / 0.8 / 0.5 px at
+Medium / High / Ultra, at most 3 / 4 / 6; 1 = the triangle as it was where the mesh is flat or the weights are 0) -
+symmetric in the edge's corners so both patches agree; the domain stage moves a point toward its corners' tangent planes
+(Phong, alpha 0.6 x the weight: PS2_REIM_TESS_A), projects it through the entry's world x clip and the frame's screen
+model, and adds the corners' (VU-exact - model) offsets blended, so the corners keep the game's exact positions and Z.
+Points on an edge are evaluated with the edge's corners in a fixed order (by position): the neighbour patch computes the
+same bits - no cracks. Colours, fog, S/T/Q, normals interpolate; the camera vector follows the moved point (rim,
+highlight, normal maps). Patches with a vertex outside the VU's guard band are culled (the VU clipper's fans draw those
+triangles, as before). The game-lit mask (gpu_reim.h) draws the same moved surface (r2_ds_tess_sh), so the smoothed
+silhouettes are not lit as world.
+
+**Outlines** (runtime/r2/r2_outline.c): the EE runs the outline program in C; an outline vertex's smooth normal and weight
+come from the table by its rest position and are skinned with the batch's bones; a silhouette edge whose corners have
+weights is emitted as K lines along the same Phong curve (K from the bulge: 0.3 / 0.2 / 0.12 GS pixels, at most 2 / 3 / 4), each pushed
+out and kicked exactly as the program's own line; K = 1 is the program's line bit for bit. So the black lines bend with
+the rounded silhouette (thin outlines: round caps join the segments).
+
+**Switches**: PS2_REIM_TESS=0 (off; 1..3 force a level), Quality Low = off (gfx.c r2_tess_config), PS2_REIM_TESS_A,
+_TOL (scale), _CREASE, _SEL (0 skinned only, 2 every lit mesh), _DBG=1 (factors 1) / 2 (factors as colours) / 3 (weights),
+_LOG=1; A/B in one run: PS2_GPU_AB_R8=65536 (R8P_TESS; the EE's outline curves can lag the render phase by a frame -
+compare separate runs for outlines).
+
+**Not covered**: characters the game draws on the exact path (e.g. the safehouse crew's idle meshes when their header
+has an alternate form, guard-band meshes the R2 capture keeps exact) stay as they are; the motion-vector pass (off unless
+PS2_MFT_MV=1) and the key light's shadow casters use the flat meshes (sub-pixel difference in the shadow map).
+
+**Cost** (owner's settings: 2560 x 1440, 100 %, MSAA 2x, thin outlines, modern filters, motion blur off, Reimagined,
+165 fps; in-run A/B PS2_GPU_AB=60 PS2_GPU_AB_R8=65536, PS2_GPU_PROF=2, under the GPU lock; RTX 4060 Ti):
+
+| scene | GPU ms per frame off / on | r2 (meshes) | game-lit mask | outline lines | r2 primitives |
+|---|---|---|---|---|---|
+| ep1 hub, Sly close | 7.858 / 8.267 (+0.41) | 2.612 / 2.928 | 0.316 / 0.406 | 0.703 / 0.695 | 84.0k / 110.1k |
+| m2 boardroom (several characters) | 9.246 / 9.544 (+0.30) | 1.860 / 2.071 | 0.175 / 0.228 | 0.665 / 0.665 | 15.3k / 40.4k |
+
+PS invocations change by < 1 % (the pixels are the same; the cost is the hull / domain work and the extra vertices). A
+first version (High: 0.35 px, up to 8 segments, outline lines up to 4 per edge) cost +0.78 ms in the ep1 scene (outline
+lines 2.2k -> 7.1k, +0.32 ms alone): the defaults were relaxed to the table's values with no visible difference at 1440p.
+
+**Gates** (code of the merge with main 0003e21, 1420af8; the cost, -Cold stability and shadow gate runs on the merge with 8cd7f3b, the same tessellation code): run_tests 16/16; unit suites 28/28 (shot needs a quiet PC);
+compiled shaders: main's 356 byte-identical, 5 new (Faithful / Retro unchanged; the CPU side only fills the unused vertex
+word and a position table); gpu_diff_all 28/28; m9_exact S1 + S3 -Game all identical; r2_sweep Faithful ep1 / ep3 /
+m2_boardroom tfo, tfb, mf 9/9 and Reimagined ep1 / m2_boardroom tfo, mf 4/4; reim_stability_gate warm PASS (orbit 0.955x,
+trees 1.015x) and -Cold PASS (0.936x, 1.051x); reim_shadow_gate -Runs 3 PASS (world 0.449x, characters 0.589x, stacked
+2.33 -> 0.32 %); gfx_stress_gate -Cold PASS (1420 changes, 0 crashes). EE capture +0.05 ms per frame (outline curves).
+### B. Character textures: anime 6B vs x4plus vs prefilters (research)
+
+The 19 character textures of the ep1 safehouse (Sly, Bentley, Murray; 32x16 .. 256x128) dumped from a run (PS2_TEX_DUMP=1
+now also writes `chars.txt`: the hashes skinned sub-batches used) and upscaled offline with the two models on disk
+(scripts/ai_textures.py; restricted unpickler + SHA-256 as always), plus the owner's own in-game x4plus images of the same
+textures (his cache, read only: x4plus + restore + clarity). scripts/char_tex_eval.py, medians of 17 textures:
+
+| variant | fid (dB, 4x box vs source) | sharp (gradient vs bilinear) | ring (% halo px) | flat-area noise |
+|---|---|---|---|---|
+| in game: x4plus + restore + clarity | 38.9 | 2.37 | 2.6 | 1.03 |
+| x4plus, net alone | 38.2 | 1.58 | 0.6 | 0.65 |
+| x4plus after the de-dither prefilter | 34.8 | 1.34 | 0.3 | 0.67 |
+| anime 6B, net alone | 37.3 | 1.32 | 1.6 | 0.18 |
+| 6B -> x4plus chain | 34.5 | 1.62 | 1.8 | 0.64 |
+
+Character art is flat cel paint with a few drawn lines (Sly's mask, fur strokes) and a little paint grain. anime 6B wipes
+the grain (noise 0.18) and is softer with more halo at lines; the cleaner prefilter and the chain lose fidelity without
+adding crispness. The game's x4plus pipeline is already the best of these (sharpest, most faithful). **No new model
+needed**: what reads as "not detailed" on the characters is the geometry (part A), not the texture upscaler; community
+"sharper" ESRGAN models would only sharpen these flat surfaces further (and several are non-commercial licences).

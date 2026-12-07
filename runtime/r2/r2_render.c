@@ -48,6 +48,16 @@ static struct {
     r2g_pipe* rtp[3][3];
     r2g_pipe* rtp0[3][3];                /* (reimagine) tp[0] (prelit meshes) with the surface maps (R2_REIM) */
     int reim_ok;
+    /* (chars) smoother characters: rp / rtp's plain and pull families with r2_tess.hlsl's stages - [textured][plain, pull]
+     * [discard, no discard, alpha-to-coverage] - and their constants (r2_tess_cb, b4) */
+    r2g_pipe* tsp[2][2][3];
+    int tess_ok;
+    r2g_buf* tcb;
+    float tcb_v[8];
+    int tcb_set;
+    uint64_t tess_draws;
+    r2g_pipe* shtess;                    /* (chars) the game-lit mask's skinned draws: the same moved surface (r2_ds_tess_sh) */
+    int frame_tess;                      /* the last main segment drew with tessellation (the mask follows it) */
     r2g_pipe* shpipe;                    /* (reimagine) the shadow casters (r2.hlsl R2_SHADOW) and their constants */
     r2g_pipe* shpipe_at;                 /* (reimagine2) the cut-out casters (alpha test) */
     r2g_buf* shcb;
@@ -89,6 +99,11 @@ static void release_all(void) {
     for (int k = 0; k < 9; k++) { r2g_pipe_free(R.rp[k]); R.rp[k] = NULL; }   /* (reimagine) */
     for (int f = 0; f < 3; f++) for (int v = 0; v < 3; v++) { r2g_pipe_free(R.rtp[f][v]); R.rtp[f][v] = NULL; r2g_pipe_free(R.rtp0[f][v]); R.rtp0[f][v] = NULL; }
     R.reim_ok = 0;
+    for (int t = 0; t < 2; t++) for (int f = 0; f < 2; f++) for (int v = 0; v < 3; v++) { r2g_pipe_free(R.tsp[t][f][v]); R.tsp[t][f][v] = NULL; }
+    R.tess_ok = 0;
+    r2g_buf_free(R.tcb); R.tcb = NULL; R.tcb_set = 0;
+    r2g_pipe_free(R.shtess); R.shtess = NULL;
+    R.frame_tess = 0;
     r2g_pipe_free(R.shpipe); R.shpipe = NULL;
     r2g_pipe_free(R.shpipe_at); R.shpipe_at = NULL;
     r2g_buf_free(R.shcb); R.shcb = NULL;
@@ -251,6 +266,30 @@ static int init(const r2_exec_in* in) {
                 if (!R.rtp0[f][v]) R.reim_ok = 0;
             }
         if (!R.reim_ok) fprintf(stderr, "[r2] render: no Reimagined pipelines (Enhanced lighting's instead)\n");
+        /* (chars) smoother characters: the same pixel shaders behind r2_tess.hlsl's vertex, hull and domain stages */
+        static const r2g_attr tattrs[] = {
+            { "POSITION", R2G_F32x3, 0, 0 }, { "WBITS", R2G_U32, 12, 0 }, { "UV", R2G_S16x2, 16, 0 },
+            { "COLA", R2G_U32, 20, 0 }, { "COLB", R2G_U32, 24, 0 }, { "BATCH", R2G_U32, 28, 0 }, { "DRAWID", R2G_U32, 0, 1 },
+            { "NRM", R2G_U32, 32, 0 }, { "LCOL", R2G_U32, 36, 0 }, { "WTS", R2G_U32, 40, 0 }, { "SNRM", R2G_U32, 44, 0 },
+        };
+        R.tess_ok = R.reim_ok;
+        for (int t = 0; t < 2 && R.tess_ok; t++)
+            for (int f = 0; f < 2; f++)
+                for (int v = 0; v < 3; v++) {
+                    r2g_pipe_desc d = { f ? gpu_sh_vs_r2m_pull_tess : gpu_sh_vs_r2m_tess,
+                                        f ? sizeof gpu_sh_vs_r2m_pull_tess : sizeof gpu_sh_vs_r2m_tess,
+                                        t ? rtps[0][v].p : rps[0][v].p, t ? rtps[0][v].n : rps[0][v].n,
+                                        f ? pattrs : tattrs, f ? 1 : 11, NULL, 0,
+                                        gpu_sh_hs_r2m_tess, sizeof gpu_sh_hs_r2m_tess, gpu_sh_ds_r2m_tess, sizeof gpu_sh_ds_r2m_tess };
+                    if (!(R.tsp[t][f][v] = r2g_pipe_create(R.d, &d))) R.tess_ok = 0;
+                }
+        if (R.tess_ok) R.tess_ok = (R.tcb = r2g_buf_create(R.d, R2G_BUF_CONSTANT, R2G_USAGE_DEFAULT, 32, NULL)) != NULL;
+        if (!R.tess_ok) fprintf(stderr, "[r2] render: no tessellation pipelines (characters as they are)\n");
+        else {
+            r2g_pipe_desc d = { gpu_sh_vs_r2m_tess, sizeof gpu_sh_vs_r2m_tess, gpu_sh_ps_r2m_sh, sizeof gpu_sh_ps_r2m_sh, tattrs, 11,
+                                NULL, 0, gpu_sh_hs_r2m_tess, sizeof gpu_sh_hs_r2m_tess, gpu_sh_ds_r2m_tess_sh, sizeof gpu_sh_ds_r2m_tess_sh };
+            R.shtess = r2g_pipe_create(R.d, &d);
+        }
         r2g_pipe_desc sd = { gpu_sh_vs_r2m_sh, sizeof gpu_sh_vs_r2m_sh, gpu_sh_ps_r2m_sh, sizeof gpu_sh_ps_r2m_sh, attrs, 10, NULL, 0 };
         R.shpipe = r2g_pipe_create(R.d, &sd);
         r2g_pipe_desc sda = { gpu_sh_vs_r2m_sha, sizeof gpu_sh_vs_r2m_sha, gpu_sh_ps_r2m_sha, sizeof gpu_sh_ps_r2m_sha, attrs, 10, NULL, 0 };
@@ -382,6 +421,18 @@ int r2_render_segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_by
     return n;
 }
 
+/* (chars) a draw of this mesh is a character's (tessellated): a mesh with smooth normals (r2_mesh_smooth: lit or skinned)
+ * that the EE marked a character's (r2_mesh_character: skinned, or drawn in the characters' render class 11 - heads, hats,
+ * held props are rigid lit meshes there; its outline lines follow the same curves). PS2_REIM_TESS_SEL=0: skinned meshes
+ * only (diagnostics: their outlines may then be curved without them), 2: every lit / skinned mesh */
+static int tess_mesh(const r2_mesh* m, int fba) {
+    static int sel = -1;
+    (void)fba;
+    if (sel < 0) { const char* e = getenv("PS2_REIM_TESS_SEL"); sel = e && *e ? atoi(e) : 1; }
+    if (!m || !m->smooth) return 0;
+    return sel == 0 ? m->any_skin : sel == 1 ? m->chr : 1;
+}
+
 static double ph_now(void) {
     static double qf;
     LARGE_INTEGER t;
@@ -416,7 +467,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
             for (uint32_t b = 0; b < m->nb; b++)
                 for (uint32_t p = 0; p < m->b[b].npass && p < 3; p++) {
                     const r2_pass* P = &m->b[b].pass[p];
-                    r2_tex_use u = { P->clamp, P->tex1, P->test, P->mflags, p };
+                    r2_tex_use u = { P->clamp, P->tex1, P->test, P->mflags, p, m->b[b].skin != 0 };
                     uint32_t v = in->texdec(in->texdec_user, P->tex0, &u), k = b * 3 + p;
                     if (v == m->gpu_tdec[k]) continue;
                     r2g_buf_write(R.d, ma->mb, (m->gpu_mbase + k) * MAT_BYTES + 60u, &v, 4);
@@ -432,6 +483,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
      * be the targets' here (a rescale between the two would misplace every vertex). */
     if (dr[0].seg_off + sizeof(gpu_r2_seg) > fdata_bytes) return 0;
     const gpu_r2_seg* sg = (const gpu_r2_seg*)(fdata + dr[0].seg_off);
+    int fba = (sg->flags & 1) != 0;      /* (chars) the characters' render class (11: FBA around class 0) */
     if (!in->mft && (sg->kx != (float)in->kx || sg->ky != (float)in->ky)) { R.missing += o->ndraw; return 0; }
     float mft[4] = { in->mft ? in->sx : 0.0f, in->mft ? in->sy : 0.0f, in->mft ? (float)in->msaa : 0.0f, 0.0f };
     /* (light) Enhanced lighting's pipelines for this segment (modern frames), the rim strength in r2_misc.z */
@@ -478,6 +530,10 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
             memcpy(R.tp[1], rtsave, sizeof rtsave); memcpy(R.tp[0], rtsave0, sizeof rtsave0);
         }
         if (!R.shpipe || !R.shcb || !in->shadow_m || in->shadow_size <= 0) return 0;
+        /* (chars) the game-lit mask: the skinned draws as the frame drew them (tessellated) */
+        int mtess = in->shadow_sel == 3 && R.frame_tess && R.shtess && R.tcb_set;
+        r2g_tess_binds(R.d, mtess);
+        if (mtess) r2g_bind_constants(R.d, 4, R.tcb);
         r2g_buf_write(R.d, R.shcb, 0, in->shadow_m, 128);
         r2g_bind_targets_native(R.d, NULL, in->dsv);
         int shh = in->shadow_h > 0 ? in->shadow_h : in->shadow_size;
@@ -521,18 +577,30 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                 if (lit != (in->shadow_lit == 2)) continue;
             }
             int cut = in->shadow_at && R.shpipe_at && ((d->state >> 14) & 1);   /* (reimagine2: its alpha test splits it) */
-            if (cut != at) { r2g_bind_pipe(R.d, cut ? R.shpipe_at : R.shpipe); at = cut; }
+            if (mtess && !cut && tess_mesh(m, fba) && !((d->state >> 13) & 1)) cut = 2;   /* (chars) */
+            if (cut != at) { r2g_bind_pipe(R.d, cut == 2 ? R.shtess : cut ? R.shpipe_at : R.shpipe); at = cut; }
             r2g_draw_indexed(R.d, d->count, m->gpu_ibase + d->first, (int32_t)m->gpu_vbase, o->draw_off / 32u + i);
             ns++;
         }
         r2g_bind_srv(R.d, 10, NULL);
         r2g_bind_srv(R.d, 11, NULL);
         r2g_end(R.d);
+        r2g_tess_binds(R.d, 0);
         return ns;
     }
     /* (tex) Enhanced textures' pipelines for this segment (modern frames, not the motion vectors) and their bindings */
     int etex = in->mft && in->etex && R.tex_ok && !in->mv && in->etex_bind;
     if (etex) in->etex_bind();
+    /* (chars) smoother characters: the skinned meshes' draws (not the guard-band family) through the tessellation
+     * pipelines; the stages' constants (b4) and views follow */
+    int tess = reim && R.tess_ok && in->tess > 0 && !in->dbg_cull;
+    if (!in->mv) R.frame_tess = tess;
+    r2g_tess_binds(R.d, tess);
+    if (tess && (!R.tcb_set || memcmp(R.tcb_v, in->tess_k, sizeof R.tcb_v))) {
+        memcpy(R.tcb_v, in->tess_k, sizeof R.tcb_v);
+        r2g_buf_write(R.d, R.tcb, 0, R.tcb_v, sizeof R.tcb_v);
+        R.tcb_set = 1;
+    }
     r2g_bind_targets_native(R.d, in->rtv, in->dsv);
     r2g_viewport(R.d, -8192.0f, -8192.0f, 16384.0f, 16384.0f);   /* (the REF viewport of mixed frames: d3d pixels = NDC * 8192) */
     if (in->dbg_cull) r2g_scissor(R.d, 0, 0, 0, 0);
@@ -547,6 +615,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
     r2g_bind_srv(R.d, 10, a->mb);
     r2g_bind_srv(R.d, 11, a->mt);
     r2g_bind_constants(R.d, 1, R.cb);
+    if (tess) r2g_bind_constants(R.d, 4, R.tcb);
     r2g_bind_vertex(R.d, 0, a->vb, sizeof(r2_vtx));
     r2g_bind_vertex_native(R.d, 1, in->iota_vb, 4);
     r2g_bind_index(R.d, a->ib);
@@ -593,6 +662,21 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                         el = !mm || mm->any_lit;
                     }
                 }
+                /* (chars) a character's mesh among the members, and no member whose smooth normals must stay unused (a lit
+                 * mesh that is not a character's would move too): the chunk through the tessellation stages */
+                int sk = 0;
+                if (tess) {
+                    const uint32_t* mem = (const uint32_t*)(fdata + (size_t)pc[c].first * 32u);
+                    for (uint32_t k = 0; k < pc[c].n; k++) {
+                        size_t ro = (size_t)mem[k] * 32u;
+                        if (ro + sizeof(gpu_r2_draw) > fdata_bytes) { sk = 0; break; }
+                        const r2_mesh* mm = r2_mesh_get(((const gpu_r2_draw*)(fdata + ro))->mesh);
+                        if (tess_mesh(mm, fba)) sk = 1;
+                        else if (mm && mm->smooth) { sk = 0; break; }
+                    }
+                }
+                if (sk) { r2g_bind_pipe(R.d, R.tsp[etex][1][disc ? (in->msaa > 1 ? 2 : 0) : 1]); R.tess_draws += pc[c].n; }
+                else
                 if (etex) r2g_bind_pipe(R.d, R.tp[el][2][disc ? (in->msaa > 1 ? 2 : 0) : 1]);
                 else
                 if (el) r2g_bind_pipe(R.d, disc ? (in->msaa > 1 ? R.eppipe_a2c : R.eppipe) : R.eppipe_nd);
@@ -606,6 +690,10 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
                 uint32_t i = pc[c].first;
                 const gpu_r2_draw* d = &dr[i];
                 const r2_mesh* m = r2_mesh_get(d->mesh);
+                if (tess && tess_mesh(m, fba)) {   /* (chars; guard-band entries too: r2_tess.hlsl culls what r2_gs_clip would) */
+                    r2g_bind_pipe(R.d, R.tsp[etex][0][disc ? (in->msaa > 1 ? 2 : 0) : 1]);
+                    R.tess_draws++;
+                } else
                 if (etex) r2g_bind_pipe(R.d, R.tp[enh && (!m || m->any_lit)][(st >> 13) & 1][disc ? (in->msaa > 1 ? 2 : 0) : 1]);
                 else
                 if (enh && (!m || m->any_lit)) {
@@ -646,6 +734,10 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
             n++;
             continue;
         }
+        if (tess && tess_mesh(m, fba)) {   /* (chars) smoother characters (guard-band entries too) */
+            r2g_bind_pipe(R.d, R.tsp[etex][0][(st >> 14) & 1 ? (in->msaa > 1 ? 2 : 0) : 1]);
+            R.tess_draws++;
+        } else
         if (etex) {                      /* (tex) */
             int dv = (st >> 14) & 1;
             r2g_bind_pipe(R.d, R.tp[enh && m->any_lit][(st >> 13) & 1][dv ? (in->msaa > 1 ? 2 : 0) : 1]);
@@ -667,6 +759,7 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
     r2g_bind_srv(R.d, 10, NULL);
     r2g_bind_srv(R.d, 11, NULL);
     r2g_end(R.d);
+    r2g_tess_binds(R.d, 0);
     if (reim) {                          /* (reimagine) the Enhanced lighting pipelines back */
         for (int k = 0; k < 9; k++) *epp[k] = rsave[k];
         memcpy(R.tp[1], rtsave, sizeof rtsave); memcpy(R.tp[0], rtsave0, sizeof rtsave0);
@@ -675,6 +768,20 @@ static int segment(const gpu_fop_r2* o, const uint8_t* fdata, size_t fdata_bytes
     ph_ms[0] = p1 - p0; ph_ms[1] = p2 - p1; ph_ms[2] = p3 - p2; ph_ms[3] = p4 - p3;
     R.draws += (uint64_t)n;
     R.segments++;
+    {   /* (chars, diagnostics) PS2_REIM_TESS_LOG=1: the character draws of the main passes, tessellated or not */
+        static int tl = -1;
+        static uint64_t nchr, nclip, nseg;
+        if (tl < 0) { const char* e = getenv("PS2_REIM_TESS_LOG"); tl = e && *e == '1'; }
+        if (tl && !in->shadow && !in->mv) {
+            for (uint32_t i = 0; i < o->ndraw; i++) {
+                const r2_mesh* m = r2_mesh_get(dr[i].mesh);
+                if (m && m->chr) { nchr++; nclip += (dr[i].state >> 13) & 1; }
+            }
+            if (++nseg % 3000 == 0)
+                fprintf(stderr, "[chars] render: %llu character draws (%llu guard-band), %llu tessellated; tess %d reim %d level %d\n",
+                        (unsigned long long)nchr, (unsigned long long)nclip, (unsigned long long)R.tess_draws, tess, reim, in->tess);
+        }
+    }
     return n;
 }
 

@@ -729,6 +729,7 @@ int r2_mesh_decode(const uint8_t* ram, uint32_t addr, int form, r2_mesh** out) {
     }
     free(d->w);
     free(d->seg); free(d);
+    r2_mesh_smooth(m);                   /* (chars) */
     *out = m;
     return R2M_OK;
 }
@@ -890,6 +891,155 @@ void r2_mesh_free(r2_mesh* m) {
     free(m->b);
     free(m->gpu_tdec);
     free(m);
+}
+
+/* ---- (chars) smoother characters: every skinned mesh's smooth normals (shaders/r2_tess.hlsl, r2_outline.c) ---------------
+ * The face normals (area-weighted, each distinct triangle once - strips repeat triangles across sub-batches) summed over
+ * every copy of a position (bit-exact: UV seams, strip and sub-batch copies share it), and a weight 0..1: 0 on open borders
+ * and non-manifold edges (another piece may meet them: they stay straight), lower where the game's own normals of the
+ * copies split (hard creases) or turn far from the average. Packed into r2_vtx.pad: s8 x, y, z (x 127), weight u8. The
+ * outline entries' vertices are the same positions (the outline program's edge lists are the same triangles), so they
+ * look theirs up in a table by position (r2_smooth_find). */
+#define SM_TAB (1u << 17)
+typedef struct { uint32_t k[3], v; } sm_ent;
+static sm_ent* SM;
+static uint32_t sm_used, sm_gen = 1;     /* (sm_gen: bumped when the table is emptied - the meshes publish again) */
+static uint32_t sm_hash(const uint32_t k[3]) {
+    uint32_t h = k[0] * 0x9E3779B1u ^ (k[1] * 0x85EBCA77u) ^ (k[2] * 0xC2B2AE3Du);
+    return (h ^ (h >> 15)) & (SM_TAB - 1);
+}
+static void sm_put(const uint32_t k[3], uint32_t v) {
+    if (!SM && !(SM = calloc(SM_TAB, sizeof *SM))) return;
+    if (sm_used > SM_TAB / 5 * 3) { memset(SM, 0, SM_TAB * sizeof *SM); sm_used = 0; sm_gen++; }   /* (old levels' meshes) */
+    for (uint32_t h = sm_hash(k), n = 0; n < SM_TAB; n++, h = (h + 1) & (SM_TAB - 1)) {
+        sm_ent* e = &SM[h];
+        if (!e->v) { memcpy(e->k, k, 12); e->v = v; sm_used++; return; }
+        if (!memcmp(e->k, k, 12)) { e->v = v; return; }
+    }
+}
+int r2_smooth_find(const float p[3], uint32_t* v) {
+    uint32_t k[3];
+    memcpy(k, p, 12);
+    if (!SM) return 0;
+    for (uint32_t h = sm_hash(k), n = 0; n < SM_TAB; n++, h = (h + 1) & (SM_TAB - 1)) {
+        const sm_ent* e = &SM[h];
+        if (!e->v) return 0;
+        if (!memcmp(e->k, k, 12)) { *v = e->v; return 1; }
+    }
+    return 0;
+}
+
+static float sm_step(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+/* the crease fade: the copies' game normals (and each against the average) at least this far apart (cos) - weight 0 at
+ * sm_lo, 1 from sm_hi. Low-poly limbs are often flat-shaded (prism corners 60..90 degrees apart): those are what should
+ * round; only folds sharper than ~100 degrees (brims, soles, thin plates) stay creased. PS2_REIM_TESS_CREASE=<deg> */
+static float sm_lo = -0.42f, sm_hi = 0.09f;
+void r2_mesh_smooth(r2_mesh* m) {
+    if (!(m->any_skin || m->any_lit) || !m->nvtx || m->nidx < 3) return;
+    static int env;
+    if (!env) {
+        env = 1;
+        const char* e = getenv("PS2_REIM_TESS_CREASE");
+        if (e && *e) { double d = atof(e) * 3.14159265358979 / 180.0; sm_lo = (float)cos(d + 0.26); sm_hi = (float)cos(d - 0.26); }
+    }
+    uint32_t nv = m->nvtx, cap = 16;
+    while (cap < nv * 2) cap <<= 1;
+    uint32_t* wk = malloc(cap * 4);          /* position -> its first vertex (+1) */
+    uint32_t* wid = malloc(nv * 4);          /* vertex -> its position's first vertex */
+    double* acc = calloc((size_t)nv * 3, sizeof(double));
+    float* gmin = malloc(nv * 4);            /* the copies' game normals: the smallest dot with the first copy's */
+    uint32_t ecap = 16;
+    while (ecap < m->nidx * 2) ecap <<= 1;
+    uint64_t* ek = calloc(ecap, 8);          /* edges (two positions) -> their triangles (count in the low bits) */
+    uint64_t* tk = calloc(ecap, 8);          /* distinct triangles (sorted positions) */
+    uint8_t* bad = calloc(nv, 1);
+    if (!wk || !wid || !acc || !gmin || !ek || !tk || !bad) goto out;
+    memset(wk, 0, cap * 4);
+    for (uint32_t i = 0; i < nv; i++) {
+        uint32_t k[3];
+        memcpy(k, &m->vtx[i].x, 12);
+        uint32_t h = (k[0] * 0x9E3779B1u ^ k[1] * 0x85EBCA77u ^ k[2] * 0xC2B2AE3Du) & (cap - 1);
+        for (;; h = (h + 1) & (cap - 1)) {
+            if (!wk[h]) { wk[h] = i + 1; wid[i] = i; break; }
+            if (!memcmp(&m->vtx[wk[h] - 1].x, k, 12)) { wid[i] = wk[h] - 1; break; }
+        }
+        gmin[i] = 1.0f;
+    }
+    for (uint32_t t = 0; t + 2 < m->nidx; t += 3) {
+        uint32_t a = wid[m->idx[t]], b = wid[m->idx[t + 1]], c = wid[m->idx[t + 2]];
+        if (a == b || b == c || a == c || a >= nv || b >= nv || c >= nv) continue;
+        uint32_t s[3] = { a, b, c }, x;
+        if (s[0] > s[1]) { x = s[0]; s[0] = s[1]; s[1] = x; }
+        if (s[1] > s[2]) { x = s[1]; s[1] = s[2]; s[2] = x; }
+        if (s[0] > s[1]) { x = s[0]; s[0] = s[1]; s[1] = x; }
+        uint64_t key = (uint64_t)s[0] | (uint64_t)s[1] << 21 | (uint64_t)s[2] << 42;
+        int dup = 0;
+        for (uint32_t h = (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 40) & (ecap - 1);; h = (h + 1) & (ecap - 1)) {
+            if (!tk[h]) { tk[h] = key + 1; break; }
+            if (tk[h] == key + 1) { dup = 1; break; }
+        }
+        if (dup) continue;
+        const float *p0 = &m->vtx[a].x, *p1 = &m->vtx[b].x, *p2 = &m->vtx[c].x;
+        double e1[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] }, e2[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
+        double n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+        uint32_t tv[3] = { a, b, c };
+        for (int j = 0; j < 3; j++) {
+            for (int q = 0; q < 3; q++) acc[tv[j] * 3 + q] += n[q];
+            uint32_t u = tv[j], w = tv[(j + 1) % 3];
+            uint64_t eky = u < w ? ((uint64_t)u << 32 | w) : ((uint64_t)w << 32 | u);
+            for (uint32_t h = (uint32_t)((eky * 0x9E3779B97F4A7C15ull) >> 40) & (ecap - 1);; h = (h + 1) & (ecap - 1)) {
+                if (!ek[h]) { ek[h] = (eky + 1) << 2 | 1; break; }
+                if (ek[h] >> 2 == eky + 1) { if ((ek[h] & 3) < 3) ek[h]++; break; }
+            }
+        }
+    }
+    for (uint32_t h = 0; h < ecap; h++)          /* open borders (one triangle) and non-manifold edges (more than two) */
+        if (ek[h] && (ek[h] & 3) != 2) {
+            uint64_t e = (ek[h] >> 2) - 1;
+            bad[(uint32_t)(e >> 32)] = bad[(uint32_t)e] = 1;
+        }
+    for (uint32_t i = 0; i < nv; i++) {          /* the game's normals of the copies against each other and the average */
+        uint32_t r = wid[i];
+        const double* A = &acc[r * 3];
+        double l = sqrt(A[0] * A[0] + A[1] * A[1] + A[2] * A[2]);
+        int8_t g[3], f[3];
+        memcpy(g, &m->vtx[i].nrm, 3);
+        memcpy(f, &m->vtx[r].nrm, 3);
+        double gl = sqrt((double)g[0] * g[0] + g[1] * g[1] + g[2] * g[2]), fl = sqrt((double)f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+        if (gl < 1 || l <= 0) continue;
+        float da = (float)((g[0] * A[0] + g[1] * A[1] + g[2] * A[2]) / (gl * l));
+        float dc = fl < 1 ? 1.0f : (float)((g[0] * f[0] + g[1] * f[1] + g[2] * f[2]) / (gl * fl));
+        float d = da < dc ? da : dc;
+        if (d < gmin[r]) gmin[r] = d;
+    }
+    for (uint32_t i = 0; i < nv; i++) {
+        uint32_t r = wid[i];
+        const double* A = &acc[r * 3];
+        double l = sqrt(A[0] * A[0] + A[1] * A[1] + A[2] * A[2]);
+        uint32_t v = 0;
+        if (l > 0) {
+            int nx = (int)lround(A[0] / l * 127.0), ny = (int)lround(A[1] / l * 127.0), nz = (int)lround(A[2] / l * 127.0);
+            /* the weight: 0 on borders; creases (the copies' normals apart, or far from the average) fade it out */
+            float w = bad[r] ? 0.0f : sm_step(sm_lo, sm_hi, gmin[r]);   /* (default cos 115 .. cos 85 degrees) */
+            uint32_t wb = (uint32_t)lroundf(w * 255.0f);
+            v = (uint32_t)(uint8_t)(int8_t)nx | (uint32_t)(uint8_t)(int8_t)ny << 8 | (uint32_t)(uint8_t)(int8_t)nz << 16 | wb << 24;
+            if (!v) v = 1u << 16;                /* (0 means "none": a flat (0, 0, 0) normal never happens with l > 0) */
+        }
+        m->vtx[i].pad = v;
+        if (v >> 24) m->smooth = 1;
+    }
+out:
+    free(wk); free(wid); free(acc); free(gmin); free(ek); free(tk); free(bad);
+}
+
+/* (chars) the mesh is a character's (r2_capture.c: skinned, or drawn in the characters' render class): its draws get
+ * tessellated (r2_render.c) and its positions' words go into the table the outline entries look up (EE thread) */
+void r2_mesh_character(r2_mesh* m) {
+    if (!m->smooth || (m->chr && m->chr_gen == sm_gen)) return;
+    m->chr_gen = sm_gen;
+    for (uint32_t i = 0; i < m->nvtx; i++)
+        if (m->vtx[i].pad) { uint32_t k[3]; memcpy(k, &m->vtx[i].x, 12); sm_put(k, m->vtx[i].pad); }
+    m->chr = 1;
 }
 
 /* ---- the mesh store: handle = generation << 20 | index; a ring of 4 generations (frames in flight never span 4 level

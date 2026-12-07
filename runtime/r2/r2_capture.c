@@ -576,6 +576,90 @@ static void frame_reset(void) {
     memset(alloc_mark, 0, sizeof alloc_mark);
 }
 
+/* (chars, diagnostics) PS2_CHARS_DUMP=<dir>[,<vblank>]: every decoded skinned mesh (m_<addr>.bin) and, at the given
+ * VBlank's frame, every native outline entry's batches before skinning (o_<vblank>_<n>.bin) - notes/wip/chars.md */
+static const char* chd_dir;
+static uint32_t chd_vb, chd_on = 2, chd_n;
+static FILE* chd_of;
+static int chd_init(void) {
+    if (chd_on == 2) {
+        static char buf[260];
+        const char* e = getenv("PS2_CHARS_DUMP");
+        chd_on = e && *e;
+        if (chd_on) {
+            snprintf(buf, sizeof buf, "%s", e);
+            char* c = strchr(buf, ',');
+            if (c) { *c = 0; chd_vb = (uint32_t)atoi(c + 1); }
+            chd_dir = buf;
+        }
+    }
+    return (int)chd_on;
+}
+static void chd_mesh(uint32_t addr, const r2_mesh* m) {
+    if (!chd_init() || !m->any_skin) return;
+    char p[300];
+    snprintf(p, sizeof p, "%s\\m_%08X.bin", chd_dir, addr);
+    FILE* f = fopen(p, "wb");
+    if (!f) return;
+    fwrite(&m->nvtx, 4, 1, f); fwrite(m->vtx, sizeof(r2_vtx), m->nvtx, f);
+    fwrite(&m->nidx, 4, 1, f); fwrite(m->idx, 4, m->nidx, f);
+    fwrite(&m->nb, 4, 1, f);
+    for (uint32_t b = 0; b < m->nb; b++) {
+        const r2_batch* B = &m->b[b];
+        uint32_t r[8] = { B->vfirst, B->vcount, B->ifirst, B->icount, B->skin | (uint32_t)B->lit << 8 | (uint32_t)B->cull << 16,
+                          B->bone[0] | (uint32_t)B->bone[1] << 16, B->bone[2] | (uint32_t)B->bone[3] << 16, 0 };
+        fwrite(r, 4, 8, f);
+    }
+    fclose(f);
+}
+static void chd_tap(uint32_t (*vu)[4], uint32_t X) {
+    if (!chd_of) return;
+    uint32_t p0 = vu[(X + 11) & 0x3FF][0] & 0xFFFF, p1 = vu[(X + 11) & 0x3FF][1] & 0xFFFF;
+    uint32_t e0 = vu[(X + 11) & 0x3FF][2] & 0xFFFF, e1 = vu[(X + 11) & 0x3FF][3] & 0xFFFF;
+    uint32_t hdr[8] = { X, p0, p1, e0, e1, vu[(X + 10) & 0x3FF][2] & 0xFFFF, 0, 0 };
+    for (int b = 0; b < 4; b++) hdr[6 + b / 2] |= (vu[(X + 12) & 0x3FF][b] & 0xFFFF) << (16 * (b & 1));
+    fwrite(hdr, 4, 8, chd_of);
+    for (uint32_t p = p0; p != p1 && p < p0 + 0x400; p++) fwrite(vu[(X + p) & 0x3FF], 16, 1, chd_of);
+    for (uint32_t e = e0; e != e1 && e < e0 + 0x400; e++) fwrite(vu[(X + e) & 0x3FF], 16, 1, chd_of);
+    if (hdr[5]) for (uint32_t p = p0; p != p1 && p < p0 + 0x400; p++) fwrite(vu[(X + hdr[5] + (p - p0)) & 0x3FF], 16, 1, chd_of);
+}
+static void chd_outline_begin(uint32_t c2) {
+    static uint32_t fvb;                 /* (the first frame at or after the VBlank) */
+    uint32_t vb = ps2_vblank_count();
+    if (!chd_init() || vb < chd_vb || (fvb && vb != fvb)) return;
+    fvb = vb;
+    char p[300];
+    snprintf(p, sizeof p, "%s\\o_%u_%03u_%08X.bin", chd_dir, vb, chd_n++, c2);
+    chd_of = fopen(p, "wb");
+    r2_outline_tap = chd_of ? chd_tap : NULL;
+}
+static void chd_outline_end(void) {
+    if (chd_of) fclose(chd_of);
+    chd_of = NULL;
+    r2_outline_tap = NULL;
+}
+
+/* (chars) smoother characters: an outline entry's lines follow the tessellated meshes' curves when this frame is drawn
+ * with Look = Reimagined (PS2_REIMAGINE wins; the A phases of PS2_GPU_AB with R8 bits 64 / 1024 / 16384 are not) and the
+ * quality is above Low (r2_tess_level; shaders/r2_tess.hlsl's parameters: gpu_exec_mft.h mft_tess) */
+static void curve_set(void) {
+    static int env_reim = -2, ab_r8;
+    static float alpha, tolk;
+    if (env_reim == -2) {
+        const char* e = getenv("PS2_REIMAGINE"); env_reim = e && *e ? *e != '0' : -1;
+        e = getenv("PS2_GPU_AB_R8"); ab_r8 = e && *e && getenv("PS2_GPU_AB") ? (int)strtol(e, NULL, 0) : 0;
+        e = getenv("PS2_REIM_TESS_A"); alpha = e && *e ? (float)atof(e) : 0.6f;
+        e = getenv("PS2_REIM_TESS_TOL"); tolk = e && *e ? (float)atof(e) : 1.0f;
+    }
+    int reim = env_reim >= 0 ? env_reim : settings_look(&ps2_settings) == SETTINGS_LOOK_REIMAGINED;
+    int lv = reim ? r2_tess_level() : 0;
+    if (gpu_ab_phase == 0 && (ab_r8 & (64 | 1024 | 16384))) lv = 0;
+    r2_curve.on = lv > 0 && alpha > 0.0f;
+    r2_curve.alpha = alpha;
+    r2_curve.tol = (lv >= 3 ? 0.12f : lv == 2 ? 0.2f : 0.3f) * tolk;   /* (GS pixels: ~0.5 .. 1.2 pixels at 1440p) */
+    r2_curve.kmax = lv >= 3 ? 4 : lv == 2 ? 3 : 2;
+}
+
 static uint32_t fail_bytes;               /* (r2-m5, census) the bytes of the chain mesh_for failed on last */
 /* the mesh of a DMA chain: cached per generation, decoded under the frame's budget; handle or 0 (*reason set) */
 static uint32_t mesh_for(uint32_t addr, int form, int* reason) {
@@ -641,6 +725,7 @@ static uint32_t mesh_for(uint32_t addr, int form, int* reason) {
     }
     s->hv[h] = handle;
     st.decoded++;
+    if (chd_on) chd_mesh(addr, m);
     return handle;
 }
 
@@ -1185,8 +1270,12 @@ void r2_cap_entry(ps2_ctx* ctx) {
         r2_oscript* s = c1 && r2_header_parse(ps2_ram, c1, w, vu8) ? outline_for(c1, c2) : NULL;
         uint32_t nb = 0;
         r2_slot* S = fr_slot;
-        if (s && r2_outline_exec(s, r2_header_qw, &fr_block, 0u, om_buf, sizeof om_buf, &nb) && nb &&
-            S->nxq + 1 + nb / 16 <= R2_SLOT_XQ) {
+        if (chd_on) chd_outline_begin(c2);
+        curve_set();                             /* (chars) the silhouette lines along the tessellated meshes' curves */
+        int oex = s && r2_outline_exec(s, r2_header_qw, &fr_block, 0u, om_buf, sizeof om_buf, &nb);
+        r2_curve.on = 0;
+        if (chd_on) chd_outline_end();
+        if (oex && nb && S->nxq + 1 + nb / 16 <= R2_SLOT_XQ) {
             uint32_t off = S->nxq;
             uint32_t n = nb / 16;
             memset(S->xq[off], 0, 16);
@@ -1229,6 +1318,17 @@ void r2_cap_entry(ps2_ctx* ctx) {
             if (!handle) { why = 3; if (reason < 0) st.exact_budget++; else st.exact_decode++; }
             else {
                 const r2_mesh* m = r2_mesh_get(handle);
+                /* (chars) a character's mesh: skinned, or in the characters' render class (11) - smoother characters */
+                if (m && m->smooth && (cls == 11 || m->any_skin)) r2_mesh_character((r2_mesh*)m);
+                {   /* (chars, diagnostics) PS2_REIM_TESS_LOG=1: each mesh's first sighting */
+                    static int tl = -1;
+                    if (tl < 0) { const char* te = getenv("PS2_REIM_TESS_LOG"); tl = te && *te == '1'; }
+                    if (tl && m && !m->tlog) {
+                        ((r2_mesh*)m)->tlog = 1;
+                        fprintf(stderr, "[chars] v%u mesh %08X class %d: %u vertices, lit %d skin %d smooth %d chr %d\n", ps2_vblank_count(),
+                                m->addr, cls, m->nvtx, m->any_lit, m->any_skin, m->smooth, m->chr);
+                    }
+                }
                 if (form) {
                     if (!r2_header_parse(ps2_ram, c1, w, vu8)) { why = 4; st.exact_header++; }
                 } else {
@@ -1266,6 +1366,14 @@ void r2_cap_entry(ps2_ctx* ctx) {
                     }
                 }
                 if (!why) native = 1;
+                {   /* (chars, diagnostics) PS2_REIM_TESS_LOG=1: why a character mesh stays exact (once per mesh and reason) */
+                    static int tl2 = -1;
+                    if (tl2 < 0) { const char* te = getenv("PS2_REIM_TESS_LOG"); tl2 = te && *te == '1'; }
+                    if (tl2 && m && m->chr && (m->tlog & 2) == 0 && why) {
+                        ((r2_mesh*)m)->tlog |= 2;
+                        fprintf(stderr, "[chars] v%u mesh %08X class %d stays exact: why %d\n", ps2_vblank_count(), m->addr, cls, why);
+                    }
+                }
             }
         }
     }

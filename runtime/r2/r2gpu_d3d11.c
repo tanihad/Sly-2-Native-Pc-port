@@ -23,6 +23,8 @@ struct r2g_pipe {
     ID3D11VertexShader* vs;
     ID3D11PixelShader* ps;
     ID3D11GeometryShader* gs;
+    ID3D11HullShader* hs;                /* (chars) tessellation (both or neither) */
+    ID3D11DomainShader* ds;
     ID3D11InputLayout* il;
 };
 
@@ -38,6 +40,8 @@ struct r2g_dev {
     int cur_valid;
     r2g_pipe* pipe;
     uint32_t draws;
+    int tess;                            /* (chars) r2g_tess_binds: constants / views reach the hull and domain stages too */
+    int tess_bound;                      /* the hull / domain stages are set on the context */
 };
 
 r2g_dev* r2g_d3d11_create(void* device, void* context) {
@@ -57,6 +61,7 @@ void r2g_destroy(r2g_dev* d) {
 }
 
 void r2g_invalidate(r2g_dev* d) { d->cur_valid = 0; d->pipe = NULL; }
+void r2g_tess_binds(r2g_dev* d, int on) { d->tess = on; }
 uint32_t r2g_draws(const r2g_dev* d) { return d->draws; }
 
 /* ---- buffers ----------------------------------------------------------------------------------------------------- */
@@ -150,7 +155,10 @@ r2g_pipe* r2g_pipe_create(r2g_dev* d, const r2g_pipe_desc* desc) {
     if (FAILED(ID3D11Device_CreateVertexShader(d->dev, desc->vs, desc->vs_size, NULL, &p->vs)) ||
         FAILED(ID3D11Device_CreatePixelShader(d->dev, desc->ps, desc->ps_size, NULL, &p->ps)) ||
         (n > 0 && FAILED(ID3D11Device_CreateInputLayout(d->dev, el, (UINT)n, desc->vs, desc->vs_size, &p->il))) ||
-        (desc->gs && FAILED(ID3D11Device_CreateGeometryShader(d->dev, desc->gs, desc->gs_size, NULL, &p->gs)))) {
+        (desc->gs && FAILED(ID3D11Device_CreateGeometryShader(d->dev, desc->gs, desc->gs_size, NULL, &p->gs))) ||
+        (desc->hs && FAILED(ID3D11Device_CreateHullShader(d->dev, desc->hs, desc->hs_size, NULL, &p->hs))) ||
+        (desc->ds && FAILED(ID3D11Device_CreateDomainShader(d->dev, desc->ds, desc->ds_size, NULL, &p->ds))) ||
+        (!p->hs != !p->ds)) {
         r2g_pipe_free(p);
         return NULL;
     }
@@ -162,6 +170,8 @@ void r2g_pipe_free(r2g_pipe* p) {
     REL(p->vs);
     REL(p->ps);
     REL(p->gs);
+    REL(p->hs);
+    REL(p->ds);
     REL(p->il);
     free(p);
 }
@@ -237,8 +247,14 @@ void r2g_bind_pipe(r2g_dev* d, r2g_pipe* p) {
     ID3D11DeviceContext_VSSetShader(d->ctx, p->vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(d->ctx, p->ps, NULL, 0);
     ID3D11DeviceContext_GSSetShader(d->ctx, p->gs, NULL, 0);
+    if (p->hs || d->tess_bound) {        /* (chars) only a tessellation pipeline (or leaving one) touches these stages */
+        ID3D11DeviceContext_HSSetShader(d->ctx, p->hs, NULL, 0);
+        ID3D11DeviceContext_DSSetShader(d->ctx, p->ds, NULL, 0);
+        d->tess_bound = p->hs != NULL;
+    }
     ID3D11DeviceContext_IASetInputLayout(d->ctx, p->il);
-    ID3D11DeviceContext_IASetPrimitiveTopology(d->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_IASetPrimitiveTopology(d->ctx, p->hs ? D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST
+                                                             : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     d->pipe = p;
 }
 
@@ -259,12 +275,22 @@ void r2g_bind_constants(r2g_dev* d, int slot, r2g_buf* b) {
     ID3D11DeviceContext_VSSetConstantBuffers(d->ctx, (UINT)slot, 1, &b->b);
     ID3D11DeviceContext_PSSetConstantBuffers(d->ctx, (UINT)slot, 1, &b->b);
     ID3D11DeviceContext_GSSetConstantBuffers(d->ctx, (UINT)slot, 1, &b->b);
+    if (d->tess) {
+        ID3D11DeviceContext_HSSetConstantBuffers(d->ctx, (UINT)slot, 1, &b->b);
+        ID3D11DeviceContext_DSSetConstantBuffers(d->ctx, (UINT)slot, 1, &b->b);
+    }
 }
 
 void r2g_end(r2g_dev* d) {
     ID3D11DeviceContext_GSSetShader(d->ctx, NULL, NULL, 0);
     ID3D11Buffer* nb = NULL;
     ID3D11DeviceContext_GSSetConstantBuffers(d->ctx, 1, 1, &nb);
+    if (d->tess_bound) {                 /* (chars) the host never uses the tessellation stages */
+        ID3D11DeviceContext_HSSetShader(d->ctx, NULL, NULL, 0);
+        ID3D11DeviceContext_DSSetShader(d->ctx, NULL, NULL, 0);
+        ID3D11DeviceContext_IASetPrimitiveTopology(d->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        d->tess_bound = 0;
+    }
     d->pipe = NULL;
 }
 
@@ -273,6 +299,10 @@ void r2g_bind_srv_native(r2g_dev* d, int slot, void* srv) {
     ID3D11DeviceContext_VSSetShaderResources(d->ctx, (UINT)slot, 1, &v);
     ID3D11DeviceContext_GSSetShaderResources(d->ctx, (UINT)slot, 1, &v);
     ID3D11DeviceContext_PSSetShaderResources(d->ctx, (UINT)slot, 1, &v);
+    if (d->tess) {
+        ID3D11DeviceContext_HSSetShaderResources(d->ctx, (UINT)slot, 1, &v);
+        ID3D11DeviceContext_DSSetShaderResources(d->ctx, (UINT)slot, 1, &v);
+    }
 }
 
 void r2g_bind_srv(r2g_dev* d, int slot, r2g_buf* b) { r2g_bind_srv_native(d, slot, b ? b->srv : NULL); }

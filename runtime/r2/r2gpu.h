@@ -25,6 +25,8 @@ typedef struct {
     const void* ps; size_t ps_size;
     const r2g_attr* attrs; int nattrs;
     const void* gs; size_t gs_size;      /* optional geometry stage (NULL: none) */
+    const void* hs; size_t hs_size;      /* (chars) optional tessellation: hull + domain stages (3-point patch lists) */
+    const void* ds; size_t ds_size;
 } r2g_pipe_desc;
 
 /* fixed-function state: the GS blend classes (gpu_front.c BL_*), write mask, depth test / write, culling */
@@ -67,5 +69,7 @@ void r2g_bind_srv_vs(r2g_dev* d, int slot, r2g_buf* b);
 uint32_t r2g_draws(const r2g_dev* d);   /* draw calls issued (statistics) */
 /* the host's own bindings may have changed under it (the exact path drew): forget the filtered state */
 void r2g_invalidate(r2g_dev* d);
-/* hand the context back to the host: stages the host does not use (geometry) unbound */
+/* hand the context back to the host: stages the host does not use (geometry, tessellation) unbound */
 void r2g_end(r2g_dev* d);
+/* (chars) the following constant / view bindings also reach the hull and domain stages (a segment with tessellation) */
+void r2g_tess_binds(r2g_dev* d, int on);
