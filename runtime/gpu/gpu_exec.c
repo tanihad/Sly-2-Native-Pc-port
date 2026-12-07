@@ -1297,7 +1297,9 @@ enum { R8P_R2BATCH = 1, R8P_LINEPIX = 2, R8P_SHADOW = 4, R8P_RESOLVE = 8, R8P_R2
        R8P_REIMX = 4096 /* (reimagine2) experiments: PS2_REIM_X=<mask> PS2_GPU_AB_R8=4096: those off in A, on in B */,
        R8P_TEXBC = 8192 /* (tex-opt) PS2_TEX_BC7=2: the AI images' BC7 copies sampled in B phases (PS2_GPU_AB_R8=8192) */,
        R8P_HDR = 16384 /* (hdr) headless HDR measurements (PS2_HDR_HEADLESS): SDR in A phases, HDR in B (PS2_GPU_AB_R8=16384) */,
-       R8P_HUDHD = R8P_HUDHD_BIT /* (hudhd) the sharp 2D layer: PS2_GPU_AB_R8=32768 */ };
+       R8P_HUDHD = R8P_HUDHD_BIT /* (hudhd) the sharp 2D layer: PS2_GPU_AB_R8=32768 */,
+       R8P_MIPS = 0x100000 /* (mips) the distant-surface sampling (LOD bias of the images and surface maps): 0.1.1359's in A
+                            * phases, the new one in B (PS2_GPU_AB_R8=1048576) */ };
 static int r8p_mask = -1;                /* PS2_R8P=<mask>: the features on (default all) */
 static int r8p_off_mask;                 /* (PS2_R8P_VERIFY: the original way's second run) */
 static int r8p_mask_has(int f) {         /* (the feature is enabled at all: PS2_R8P) */

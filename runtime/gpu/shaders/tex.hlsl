@@ -337,7 +337,31 @@ void cs_et_mip(uint3 id : SV_DispatchThreadID, uint li : SV_GroupIndex, uint3 gi
     uint lvl = e_b.x, ss = j_S >> (lvl - 1u), ds = j_S >> lvl, ref = j_ref;
     if (ref != 0u) hist_begin(li);
     bool ok = id.x < ds && id.y < ds && lvl < j_nm;
-    if (ok) {
+    [branch] if (ok && (j_flags & 8u) != 0u) {
+        // (mips) the 6-tap windowed sinc (Lanczos 3 at the half-way points, 1.5 output texels wide): passes 95 % at half the
+        // new Nyquist, ~50 % at it, and stops what lies above it (<= 9 %; the cubic passes 55 % at 3/4 of the source's
+        // Nyquist, which comes back as a false pattern that crawls in motion); still clamped to the 2 x 2's range
+        static const float sw[6] = { -0.0646646, 0.1314938, 0.4331708, 0.4331708, 0.1314938, -0.0646646 };
+        float3 acc = float3(0.0, 0.0, 0.0), lo = float3(255.0, 255.0, 255.0), hi = float3(0.0, 0.0, 0.0);
+        float a = 0.0;
+        int m = (int)ss - 1;
+        uint so = lv_off(lvl - 1u);
+        [unroll] for (int j = 0; j < 6; j++) {
+            int y = (int)id.y * 2 - 2 + j;
+            y = (j_flags & 2u) ? clamp(y, 0, m) : (y & m);
+            [unroll] for (int i = 0; i < 6; i++) {
+                int x = (int)id.x * 2 - 2 + i;
+                x = (j_flags & 1u) ? clamp(x, 0, m) : (x & m);
+                float4 t = et_unpack(e_lv.Load((so + (uint)y * ss + (uint)x) * 4u));
+                acc += t.rgb * (sw[i] * sw[j]);
+                if (i == 2 || i == 3) if (j == 2 || j == 3) { lo = min(lo, t.rgb); hi = max(hi, t.rgb); a += t.w; }
+            }
+        }
+        uint wd = et_pack(float4(clamp(acc, lo, hi), a * 0.25));
+        e_lv.Store((lv_off(lvl) + id.y * ds + id.x) * 4u, wd);
+        if (ref != 0u) hist_add(li, wd >> 24);
+        else e_tex[uint3(id.xy, j_slice)] = et_unpack(wd) * (1.0 / 255.0);
+    } else if (ok) {
         static const float cw[4] = { -0.0625, 0.5625, 0.5625, -0.0625 };
         float3 acc = float3(0.0, 0.0, 0.0), lo = float3(255.0, 255.0, 255.0), hi = float3(0.0, 0.0, 0.0);
         float a = 0.0;

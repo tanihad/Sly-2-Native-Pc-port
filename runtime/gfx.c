@@ -22,6 +22,7 @@ extern void gpu_look_config(int reimagined) __attribute__((weak));   /* (reimagi
 extern void gpu_tex_look(int reimagined) __attribute__((weak));   /* (ai) gpu_tex.h: Reimagined textures */
 extern void gpu_reim_lights_config(int level) __attribute__((weak));   /* (local lights) gpu_reim.h: 0 off .. 3 */
 extern void gpu_hudhd_config(int on) __attribute__((weak));   /* (hudhd) gpu_exec.c: the 2D layer at the output resolution */
+extern void gpu_tex_aniso_config(int n) __attribute__((weak));   /* (mips) gpu_tex.h: anisotropic level 1..16 */
 extern void gpu_hw_pacing_changed(int pacing) __attribute__((weak));
 extern void gpu_hdr_config(int on, int paper_nits, int peak_nits) __attribute__((weak));   /* (hdr) gpu_hdr.h */
 void (*gfx_output_size)(int* w, int* h);  /* set by window.c (window_client_size) */
@@ -150,6 +151,11 @@ void gfx_apply(void) {
         if (gpu_reim_lights_config) {    /* (local lights) by the Quality: Low none, Medium fewer, High, Ultra the most */
             int p = ps2_settings.preset;
             gpu_reim_lights_config(p == SETTINGS_PRESET_LOW ? 0 : p == SETTINGS_PRESET_MEDIUM ? 1 : p == SETTINGS_PRESET_ULTRA ? 3 : 2);
+        }
+        if (gpu_tex_aniso_config) {      /* (mips) anisotropic filtering of the enhanced textures by the Quality: Low off (its
+                                          * textures are original anyway), Medium 8x, High / Ultra / Custom 16x */
+            int p = ps2_settings.preset;
+            gpu_tex_aniso_config(p == SETTINGS_PRESET_LOW ? 1 : p == SETTINGS_PRESET_MEDIUM ? 8 : 16);
         }
     }
     gfx_apply_pacing();

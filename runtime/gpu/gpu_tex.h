@@ -21,12 +21,17 @@
  *           original images only), PS2_TEX_SCALE=2|4, PS2_TEX_SHARP, PS2_TEX_SIGMA_C / _SIGMA_A / _EDGE, PS2_TEX_ANISO,
  *           PS2_TEX_DEDITHER=0 (no dither resolve), PS2_TEX_DD_RANGE / _DENSE / _SHARP,
  *           PS2_TEX_BIAS, PS2_TEX_MB, PS2_TEX_FRAME, PS2_TEX_HD=0, PS2_TEX_DUMP=1, PS2_TEX_LOG=1, PS2_TEX_SPLIT=1. In-run
- *           A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=128 (R8P_TEX). */
+ *           A/B: PS2_GPU_AB=<frames> PS2_GPU_AB_R8=128 (R8P_TEX).
+ *   mips    (notes/enhanced-textures.md "Distant surfaces") Faithful and Reimagined sample at LOD bias -0.25 (surface maps 0) from
+ *           a windowed-sinc mip chain; the anisotropic level follows the Quality (gfx.c). PS2_TEX_MIPS=0: 0.1.1359's
+ *           sampling; PS2_TEX_MIPS_F=0 Faithful keeps it; PS2_TEX_LOD / _LOD_N / _MIPF; in-run A/B PS2_GPU_AB_R8=1048576. */
 
 static volatile LONG tcf_on = 0;         /* graphics.textures (gfx.c); 0 until the settings say otherwise (tools, tests) */
 void gpu_tex_config(int on) { InterlockedExchange(&tcf_on, on ? 1 : 0); }
 static volatile LONG tcf_look = 0;       /* (ai) graphics.look = reimagined (gfx.c): Reimagined textures (gpu_tex_ai.h) */
 void gpu_tex_look(int reimagined) { InterlockedExchange(&tcf_look, reimagined ? 1 : 0); }
+static volatile LONG tcf_aniso = 16;     /* (mips) the anisotropic filtering by the Quality (gfx.c): Low 1, Medium 8, else 16 */
+void gpu_tex_aniso_config(int n) { InterlockedExchange(&tcf_aniso, n < 1 ? 1 : n > 16 ? 16 : n); }
 #include "gpu_tex_normals.h"             /* (ai) the surface maps' interface for the lighting */
 static int etn_on(void);                 /* (ai) gpu_tex_ai.h: hooks of Reimagined (nothing runs under Faithful / Retro) */
 static float etn_k(void);
@@ -76,6 +81,11 @@ typedef struct { int32_t ent; uint32_t ver; } et_req;
 static struct {
     int env, env_on, up, aniso, hd, dump, log, split, scale, init, failed, dbg;
     float sharp, bias, sig_c, sig_a, edge, flat, detail, dd, dd_rng, dd_sharp, dd_dense;
+    /* (mips) distant surfaces: mips (1: on), Faithful too (PS2_TEX_MIPS_F), the anisotropic level the samplers were made
+     * with, PS2_TEX_ANISO given, the new LOD bias of the images / of the surface maps, the mip filter (0 cubic, 1 the
+     * 6-tap windowed sinc) */
+    int mips, mips_f, smp_aniso, aniso_env, mipf;
+    float bias_r, bias_n;
     uint32_t budget_mb, frame_out;
     ID3D11Texture2D* arr[ET_NCLS];
     ID3D11ShaderResourceView* srv[ET_NCLS];
@@ -91,7 +101,7 @@ static struct {
     et_req req[ET_RING][ET_HREQ];
     uint32_t ring;
     ID3D11SamplerState* smp[2];
-    float pcb_val[4];
+    float pcb_val[8];                    /* (b8: e_ps, e_ps2 - etex.hlsli) */
     et_ent e[TD_HASH];
     uint64_t map_h[ET_MAP];
     int32_t map_s[ET_MAP];
@@ -120,9 +130,19 @@ static void et_env(void) {
     e = getenv("PS2_TEX_DBG"); ET.dbg = e && *e ? atoi(e) : 0;   /* (1: enhanced texels red, 2: grey by class) */
     ET.scale = (int)et_envf("PS2_TEX_SCALE", 4.0f);
     if (ET.scale != 2 && ET.scale != 4 && ET.scale != 8) ET.scale = 4;
+    ET.aniso_env = getenv("PS2_TEX_ANISO") && *getenv("PS2_TEX_ANISO");   /* (mips: wins over the Quality's) */
     ET.aniso = (int)et_envf("PS2_TEX_ANISO", 16.0f);
     if (ET.aniso < 1) ET.aniso = 1;
     if (ET.aniso > 16) ET.aniso = 16;
+    /* (mips) PS2_TEX_MIPS=0: 0.1.1359's distant-surface sampling everywhere (bias -0.75 on images and maps, cubic mips,
+     * 16x whatever the Quality); PS2_TEX_MIPS_F=0: Faithful keeps 0.1.1359's (Reimagined alone gets the new one);
+     * PS2_TEX_LOD / _LOD_N: the new sampling's LOD bias of the colour (-0.25) / of the surface maps (0); PS2_TEX_MIPF=0|1:
+     * its mip filter (1: the 6-tap windowed sinc). PS2_TEX_BIAS stays 0.1.1359's bias (-0.75: PS2_TEX_MIPS=0, A phases) */
+    e = getenv("PS2_TEX_MIPS"); ET.mips = !(e && *e == '0');
+    e = getenv("PS2_TEX_MIPS_F"); ET.mips_f = !(e && *e == '0');
+    ET.bias_r = et_envf("PS2_TEX_LOD", -0.25f);
+    ET.bias_n = et_envf("PS2_TEX_LOD_N", 0.0f);
+    ET.mipf = (int)et_envf("PS2_TEX_MIPF", 1.0f);
     ET.sharp = et_envf("PS2_TEX_SHARP", 2.2f);     /* unsharp mask at the source scale */
     ET.sig_c = et_envf("PS2_TEX_SIGMA_C", 0.35f);  /* steered kernel: across the edge (source texels) */
     ET.sig_a = et_envf("PS2_TEX_SIGMA_A", 1.2f);   /*                 along it */
@@ -142,6 +162,27 @@ static int et_cfg(void) {                /* the setting (work happens while it i
     return !ET.failed && (ET.env_on >= 0 ? ET.env_on : tcf_on > 0 || tcf_look > 0);
 }
 static int et_enabled(void) { return et_cfg() && ET.init && r8p_on(R8P_TEX); }   /* draws use the images */
+/* (mips) the new distant-surface sampling for this look: Faithful and Reimagined (PS2_TEX_MIPS_F=0: Reimagined; Retro never draws
+ * these images) */
+static int et_mips_look(void) { return ET.mips && (ra_on_now || ET.mips_f); }
+static int et_aniso_want(void) { return ET.aniso_env || !ET.mips ? ET.aniso : (int)tcf_aniso; }
+/* the samplers of the images (s4 wrap, s5 clamp): trilinear, anisotropic at n > 1 */
+static int et_samplers(int n) {
+    GPU_RELEASE(ET.smp[0]); GPU_RELEASE(ET.smp[1]);
+    int ok = 1;
+    for (int s = 0; s < 2 && ok; s++) {
+        D3D11_SAMPLER_DESC sd;
+        memset(&sd, 0, sizeof sd);
+        sd.Filter = n > 1 ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = sd.AddressV = sd.AddressW = s ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
+        sd.MaxAnisotropy = (UINT)(n > 1 ? n : 1);
+        sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        ok = SUCCEEDED(ID3D11Device_CreateSamplerState(gpu_rt.dev, &sd, &ET.smp[s]));
+    }
+    ET.smp_aniso = n;
+    return ok;
+}
 
 static uint32_t et_slice_bytes(int cls) { uint64_t s = 64ull << cls; return (uint32_t)(s * s * 4 * 4 / 3); }
 
@@ -200,31 +241,25 @@ static int et_init(void) {
     ET.hout = raw_default(ET_HREQ * 16u, NULL, NULL, &ET.hout_uav);
     ET.ddb = raw_default(ET_DD_WORDS * 4u, NULL, &ET.ddb_srv, &ET.ddb_uav);
     ET.cb = et_buf(64, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
-    ET.pcb = et_buf(16, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+    ET.pcb = et_buf(32, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+    memset(ET.pcb_val, 0, sizeof ET.pcb_val);   /* (a new buffer: written at the next bind) */
     int ok = ET.tab && ET.lv && ET.hist && ET.hout && ET.cb && ET.pcb && ET.jobs && ET.hjobs && ET.ddb;
     for (int r = 0; r < ET_RING && ok; r++) {
         ET.stage[r] = et_buf(ET_HREQ * 16u, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
         ok = ET.stage[r] != NULL;
     }
-    for (int s = 0; s < 2 && ok; s++) {
-        D3D11_SAMPLER_DESC sd;
-        memset(&sd, 0, sizeof sd);
-        sd.Filter = ET.aniso > 1 ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        sd.AddressU = sd.AddressV = sd.AddressW = s ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
-        sd.MaxAnisotropy = (UINT)ET.aniso;
-        sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
-        sd.MaxLOD = D3D11_FLOAT32_MAX;
-        ok = SUCCEEDED(ID3D11Device_CreateSamplerState(gpu_rt.dev, &sd, &ET.smp[s]));
-    }
-    if (!ok || !gpu_cs(GPU_SH_cs_et_up) || !gpu_cs(GPU_SH_cs_et_dd) || !gpu_cs(GPU_SH_cs_et_hash)) {
+    if (ok) ok = et_samplers(et_aniso_want());
+    if (!ok ||!gpu_cs(GPU_SH_cs_et_up) || !gpu_cs(GPU_SH_cs_et_dd) || !gpu_cs(GPU_SH_cs_et_hash)) {
         gpu_log("tex: cannot create the Enhanced textures' resources (%d%d%d%d%d%d%d%d %d %p %p): Original textures", !!ET.tab, !!ET.lv, !!ET.hist, !!ET.hout, !!ET.cb, !!ET.pcb, !!ET.jobs, !!ET.hjobs, ok, (void*)gpu_cs(GPU_SH_cs_et_up), (void*)gpu_cs(GPU_SH_cs_et_hash));
         et_release();
         ET.failed = 1;
         return 0;
     }
     ET.init = 1;
-    gpu_log("tex: Enhanced textures on (scale %dx, sharpen %.2f, anisotropic %dx, budget %u MB%s)", ET.up ? ET.scale : 1,
-            ET.sharp, ET.aniso, ET.budget_mb, ET.hd ? ", HD folder" : "");
+    gpu_log("tex: Enhanced textures on (scale %dx, sharpen %.2f, anisotropic %dx, budget %u MB%s; distant surfaces: %s, "
+            "LOD bias %.2f (0.1.1359: %.2f), maps %.2f, mip filter %s)", ET.up ? ET.scale : 1,
+            ET.sharp, ET.smp_aniso, ET.budget_mb, ET.hd ? ", HD folder" : "", ET.mips ? ET.mips_f ? "Faithful + Reimagined" : "Reimagined" : "off (0.1.1359)",
+            ET.bias_r, ET.bias, ET.bias_n, ET.mipf ? "windowed sinc" : "cubic");
     return 1;
 }
 
@@ -522,6 +557,7 @@ static int et_build(const et_ent* e, int32_t id, ID3D11ShaderResourceView* src, 
     et_job* j = &EB.j[EB.n];
     memset(j, 0, sizeof *j);
     j->src = src_base; j->lw = e->lw; j->lh = e->lh; j->flags = e->flags | (hd || !ET.up ? 4u : 0u);
+    if (et_mips_look() && ET.mipf) j->flags |= 8u;   /* (mips) the windowed-sinc mip chain (tex.hlsl cs_et_mip) */
     j->S = S; j->slice = (uint32_t)(id & 0xFFFF); j->lv = EB.lv_used; j->ref = e->ref; j->nm = (uint32_t)cls + 7u;
     j->dd = dd ? dbase : 0xFFFFFFFFu;
     EB.dd_used = dbase + dw;
@@ -1047,6 +1083,12 @@ static void et_frame_begin(void) {
     }
     if (!et_cfg() || !et_init()) return;
     if (ra_on_now && !ra_init()) ra_on_now = 0;
+    if (et_aniso_want() != ET.smp_aniso && !et_samplers(et_aniso_want())) {   /* (mips: the Quality changed - live) */
+        gpu_log("tex: cannot create the samplers: Original textures");
+        et_release();
+        ET.failed = 1;
+        return;
+    }
     LARGE_INTEGER q0, q1, qf;
     QueryPerformanceCounter(&q0);
     uint64_t h0 = ET.n_hash, b0 = ET.n_build, g0 = ET.n_grow, s0 = ET.n_share;
@@ -1219,7 +1261,14 @@ static void et_frame_body(void) {
 /* the pixel shaders' bindings (t30..t36, s4 / s5, b8); w: the surface width (PS2_TEX_SPLIT) */
 static void et_bind_ps(int w) {
     ID3D11DeviceContext* c = gpu_rt.ctx;
-    float v[4] = { exp2f(ET.bias), ET.split ? (float)(w / 2) : -1.0f, (float)ET.dbg, ra_on_now && ebc_ab() && r8p_on(R8P_TEXBC) ? 1.0f : 0.0f };
+    /* (mips) the LOD bias: 0.1.1359's -0.75 on the images and the surface maps sampled up to ~1.7 texels per pixel - the
+     * crisp 4x images then alias (shimmer in motion); the new sampling (R8P_MIPS: B phases of an in-run A/B) takes the
+     * colour at -0.25 from the windowed-sinc chain (as sharp as an ideal 16 x 16 supersampled picture in scripts/mip_sim.c,
+     * 0.6x its crawl) and the surface maps at 0 (an aliased normal makes the lighting sparkle) */
+    int nw = et_mips_look() && r8p_on(R8P_MIPS);
+    float bc = nw ? ET.bias_r : ET.bias, bn = nw ? ET.bias_n : ET.bias;
+    float v[8] = { exp2f(bc), ET.split ? (float)(w / 2) : -1.0f, (float)ET.dbg, ra_on_now && ebc_ab() && r8p_on(R8P_TEXBC) ? 1.0f : 0.0f,
+                   exp2f(bn), 0.0f, 0.0f, 0.0f };
     if (memcmp(v, ET.pcb_val, sizeof v)) {
         D3D11_MAPPED_SUBRESOURCE m;
         if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource*)ET.pcb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {

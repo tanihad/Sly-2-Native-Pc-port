@@ -92,6 +92,10 @@ int main(int argc, char** argv) {
                                                  game draws for one frame) covers dozens of blocks at once and lands in an A or
                                                  a B phase by chance - uncapped, a handful of them decide the ratio */
     double evc = 0;
+    /* (mips) argv[10] "detail": also the mean |Laplacian| of the pixels' luma in the region (below the top share) - how much
+     * fine detail the pictures hold (sharpness; aliasing raises it too, so read it with the flicker) */
+    int want_detail = argc > 10 && !strcmp(argv[10], "detail");
+    double det = 0, detn = 0;
     for (int i = 0; i < n; i++) {
         int w, hh; uint8_t* L;
         const char* bn = strrchr(names[i], '_');
@@ -106,6 +110,20 @@ int main(int argc, char** argv) {
             if (top < 0 || top >= bh) top = 0;
         }
         if (nbw != bw || nbh != bh) { free(L); continue; }
+        if (want_detail) {
+            int y0 = (int)(ry0 * hh), y1 = (int)(ry1 * hh), x0 = (int)(rx0 * w), x1 = (int)(rx1 * w);
+            if (y0 < top * BS) y0 = top * BS;
+            if (y0 < 1) y0 = 1;
+            if (y1 > hh - 1) y1 = hh - 1;
+            if (x0 < 1) x0 = 1;
+            if (x1 > w - 1) x1 = w - 1;
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++) {
+                    size_t o = (size_t)y * w + x;
+                    det += fabs(4.0 * L[o] - L[o - 1] - L[o + 1] - L[o - w] - L[o + w]);
+                    detn++;
+                }
+        }
         if (!m0) { m0 = calloc(bw * bh, 1); m1 = calloc(bw * bh, 1); m2 = calloc(bw * bh, 1); }
         float* t = b0; b0 = b1; b1 = b2; b2 = t;   /* b2: the newest */
         uint8_t* tm = m0; m0 = m1; m1 = m2; m2 = tm;
@@ -147,6 +165,7 @@ int main(int argc, char** argv) {
            pics, bw, bh, cnt ? ev * 1000.0 / cnt : 0.0, cntd ? evd * 1000.0 / cntd : 0.0, dark, cnt ? 100.0 * cntd / cnt : 0.0,
            cnt ? mot / cnt : 0.0);
     if (tcap > 0) printf("capped (%d a triple): flicker %.4f per 1000\n", tcap, cnt ? evc * 1000.0 / cnt : 0.0);
-    if (usemask) printf("masked: %.2f%% of the region's blocks left out (markers)\n", cnt + skipped > 0 ? 100.0 * skipped / (cnt + skipped) : 0.0);
+    if (want_detail) printf("detail %.4f (mean |Laplacian| of the luma)\n", detn > 0 ? det / detn : 0.0);
+    if (usemask) printf("masked:%.2f%% of the region's blocks left out (markers)\n", cnt + skipped > 0 ? 100.0 * skipped / (cnt + skipped) : 0.0);
     return 0;
 }

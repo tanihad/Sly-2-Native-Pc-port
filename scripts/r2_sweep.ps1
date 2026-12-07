@@ -18,7 +18,7 @@
 #   .\scripts\r2_sweep.ps1 [-Scenes ep1,ep3] [-Checks ab,hc,tf,tft,tfq,tfb,tfp,tfo,mf,shots] [-Parallel 3] [-Keep]
 # Output: build\r2ab\<scene>\, build\r2hc\sw_<scene>\worst.png (deleted unless -Keep / on failure).
 param([string[]]$Scenes = @(), [string[]]$Checks = @('ab', 'hc', 'tf', 'tft', 'tfq', 'mf'), [int]$Parallel = 3, [switch]$Keep,
-      [string]$Look = '')   # (hudhd) -Look faithful|reimagined: the tf* and mf runs' graphics.look
+      [string]$Look = '', [int]$TfSeconds = 0)   # (hudhd) -Look faithful|reimagined: the tf* and mf runs' graphics.look
 $Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $Checks = @($Checks | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $root = Split-Path $PSScriptRoot -Parent
@@ -75,6 +75,7 @@ while ($queue.Count -or $running.Count) {
             if ($Look) { $args1 += @('-Look', $Look) }
         } elseif ($tfv.ContainsKey($t.c)) {
             $args1 = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'flicker_run.ps1'), '-Name', "sw_$($s.n)_$($t.c)", '-Frames', '180') + $s.a + $tfv[$t.c]
+            if ($TfSeconds) { $args1 += @('-Seconds', "$TfSeconds") }   # (mips) a loaded GPU: the tf runs need longer to reach their pictures
         } else {
             $args1 = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'r2_hcheck.ps1'), '-Name', "sw_$($s.n)") + $s.a
             if ($t.c -eq 'shots') { $args1[5] = "shot_$($s.n)"; $args1 += @('-Shots', '-Frames', '4') }   # (r2-m8: modern frames at 1440p MSAA 4x)

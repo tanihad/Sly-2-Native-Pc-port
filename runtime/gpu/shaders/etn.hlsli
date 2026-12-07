@@ -71,8 +71,10 @@ bool etn_sample(uint dec, uint4 tc, uint tlev, float2 uv, float2 dx, float2 dy, 
         if (wmt == 0u) uv.y = frac(uv.y);
     }
     float4 v;
-    [branch] if (bc) v = etn_bclass(k, cl, float3(uv, (float)slice), dx * e_ps.x, dy * e_ps.x);
-    else v = etn_class(k, cl, float3(uv, (float)slice), dx * e_ps.x, dy * e_ps.x);
+    // (mips) the maps' own LOD bias (e_ps2.x; 0.1.1359: the colour's): a normal aliased in the distance makes the lighting
+    // sparkle
+    [branch] if (bc) v = etn_bclass(k, cl, float3(uv, (float)slice), dx * e_ps2.x, dy * e_ps2.x);
+    else v = etn_class(k, cl, float3(uv, (float)slice), dx * e_ps2.x, dy * e_ps2.x);
     m = float4(v.xy * 2.0 - 1.0, v.z, v.w);
     return true;
 }

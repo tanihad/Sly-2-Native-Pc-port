@@ -169,6 +169,10 @@ All: filters modern, the three toggles preset, scaler auto, the aspect kept. Ult
 (notes/pc-menu.md). Detection: `settings_detect_preset` gives ORIGINAL only under Retro, else the Quality whose values the
 options have, else custom.
 
+Derived from the Quality without an option of their own (gfx.c `gfx_apply`, live): Reimagined's local lights (Low none ..
+Ultra the most) and (mips) the enhanced textures' anisotropic filtering - Low off (its textures are original anyway),
+Medium 8x, High / Ultra / Custom 16x; `PS2_TEX_ANISO=1..16` overrides it (notes/enhanced-textures.md "Distant surfaces").
+
 ### Presets before the menu overhaul (graphics.preset; runtime/settings.c settings_apply_preset / settings_detect_preset)
 
 (r2-m8, owner decision D6) The rendering mode is part of the presets. "PS2 mode" is the Original preset, shown as
