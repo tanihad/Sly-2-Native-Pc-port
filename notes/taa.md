@@ -86,12 +86,33 @@ Cost (in-run A/B, GPU time per picture, 165 fps, orbit; the GPU shared, A ~5.8-8
 | 67 % + TAA + MSAA 2x (PS2_TAA_SCALE=67) | 6.63 | 5.65 | -0.99 (-15 %, ~ +17 % fps GPU-bound) |
 | 75 % + TAA + MSAA 2x | 5.88 | 5.29 | -0.60 (-10 %) |
 
+GPU profile (PS2_GPU_PROF=1, the same path, one run each, ~33 000 frames): TAA's own passes ("taa": prep, tiles, resolve,
+sharpening) 0.306 ms, the moving entries' motion pass ("mft-mv") 0.009 ms; frame total 4.957 ms (TAA off) -> 5.234 ms
+(on): +0.28 ms (+5.6 %). The in-run A/B above (+0.74 ms) ran while other jobs loaded the GPU harder; the profile's
+timestamps are the direct cost.
+
+## Verdict and recommendation
+
+- At 100 % on top of MSAA 2x, TAA is **not clearly better** than MSAA 2x alone: steadier edges while walking (-20 % edge
+  shimmer on the trees path), none while the camera orbits fast (+3..11 %), and 16-23 % less fine detail (softer), for
+  +0.28 ms. For an owner sensitive to softness / smear: **keep MSAA 2x as his preset's default; TAA stays an option**
+  (graphics.taa, off by default, not in any preset).
+- As an upscaler, 67 % + TAA matches 100 % MSAA 2x on shimmer at -15 % GPU time (75 %: -10 %), but is visibly softer
+  (detail 0.61x): good for slower cards (the laptop), a possible Low preset later (owner decision).
+- A dedicated upscaler (DLSS below) would beat ours clearly on the upscaling case.
+
 ## FSR 2/3, DLSS, XeSS (evaluated, nothing downloaded)
 
 What any of them would get from us: the render-resolution colour before the HUD (the resolve point, as now), the depth
 (MS surface -> one sample: ps_taa_prep already picks the front-most), motion vectors in render pixels with the camera's
 motion filled in from the depth (ps_taa_prep / ps_taa_dilate's output is exactly that), the jitter (taa_frame_begin), a
 reactive mask for particles (their draws are known: GPU_DF_PART) and the HUD drawn after - the same hook as taa_post.
+- **Request for the owner (only if he wants the better upscaler; nothing downloaded)**: "NVIDIA DLSS SDK", release
+  "DLSS 310.9.16 SDK" (latest on the release page at the time of writing), official source
+  https://github.com/NVIDIA/DLSS (Releases; the repository's `include`, `lib` and `doc` folders), licence: the repository's
+  LICENSE.txt (NVIDIA's RTX SDK licence) - its redistribution terms for the runtime `nvngx_dlss.dll` must be read before a
+  public release. Size: listed with the release's assets (not readable from here); the runtime DLL alone is tens of MB.
+  Only the SDK's headers + static NGX loader library + the DLL are needed; the DLL would ship next to sly2.exe.
 - **DLSS (NVIDIA DLSS SDK, github.com/NVIDIA/DLSS: Super Resolution / DLAA)**: Direct3D 11 is a supported API of the NGX
   runtime; RTX cards only (the owner's RTX 4060 Ti and his RTX 5070 laptop qualify; other cards keep our TAA). Clearly
   better than our TAA for upscaling (67 % close to native) and as DLAA at 100 %. Licence: the NVIDIA RTX SDKs licence
