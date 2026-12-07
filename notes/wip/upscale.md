@@ -29,6 +29,15 @@ scale < 100 %; evaluate FSR 2/3 / DLSS / XeSS (no download). Owner: very sensiti
 - Tools: scripts\taa_measure.ps1 (ab / dump on the stability paths), scripts\taa_compare.c (error vs a supersampled
   reference, ghost energy).
 
+## Status 2026-12-07
+- main 0003e21 merged (5549a71); dilation folded into the resolve (b3ba7cd); gpu_diff_all 28/28, m9_exact identical,
+  run_tests 16/16, menu 477 on the merged code (before b3ba7cd).
+- A/B batch 2 (TAA on, phase 24 / skip 8): orbit flicker per motion ~1.0-1.16x MSAA 2x (no gain), trees 0.76-0.91x;
+  detail (|Laplacian|) halved (7.2 -> 3.3): too soft. taa-stats > 32 luma on 0.04-0.12 % of pixels (0.1-0.8 % on movers).
+  Cost B - A +0.9..1.4 ms on a loaded GPU (A 8.4-14 ms).
+- Next: tuning batch (scratchpad m3: phase 60 / skip 30; defaults vs DEJIT=0 + sharper / higher alpha), pick defaults,
+  then cost A/B (100 %, PS2_TAA_SCALE=67 / 75, NOMSAA), final gates, notes results, report.
+
 ## Next
 - Check pictures (bug fixed: SRVs refused while the same texture was still the RTV -> black).
 - Measure (ab shimmer, compare vs 200 % reference, ghosting), tune; cost A/B with the lock; upscaling 67 / 75 %.

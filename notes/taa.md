@@ -46,10 +46,15 @@ B on). Profiling category "taa" (PS2_GPU_PROF).
 ## Measuring
 
 - scripts\taa_measure.ps1 -Mode ab: the stability gate's orbit / trees paths on the owner's settings, TAA alternating in
-  one run; flicker per motion at 8 x 8 blocks and at 2 x 2 blocks (edge shimmer).
-- scripts\taa_measure.ps1 -Mode dump + build\taa_compare.exe (scripts\taa_compare.c): the same 120 pictures of the orbit
-  path as a supersampled reference (render scale 200 %, MSAA 4x), MSAA 2x and TAA; error against the reference (all /
-  edge pixels, p99) and the "ghost" energy TAA adds beyond MSAA's error (trails behind Sly).
+  one run (A off, B on; -Phase / -Skip: the history needs ~20 frames to settle after a switch); flicker per motion
+  (build\stability_check.exe) at 8 x 8 blocks and at 2 x 2 blocks (edge shimmer), detail = mean |Laplacian|
+  (build\taa_detail.exe, scripts\taa_detail.c: softness), and with PS2_TAA_STATS=1 the "taa-stats" counters: how many
+  pixels the result differs from the frame itself by > 16 / > 32 luma - all, and on moving characters (trails / smear).
+- -Mode cost: no dumps, 165 fps, the in-run A/B's GPU time per picture ("ab-gpu"). PS2_TAA_SCALE=<%> makes the TAA
+  phases draw at that render scale (100 % MSAA 2x vs 67 % + TAA in one run), PS2_TAA_NOMSAA=1 without MSAA.
+- scripts\taa_compare.c (dumps of separate runs against a 200 % reference) turned out useless: separate runs of the
+  "deterministic" path are not pixel-aligned (camera positions differ slightly), so per-pixel errors against another run
+  measure the misalignment. Only in-run comparisons count.
 
 ## Results
 
