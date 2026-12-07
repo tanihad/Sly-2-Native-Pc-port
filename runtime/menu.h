@@ -234,6 +234,7 @@ enum {
     MENU_ROW_TVFX,                       /* Advanced graphics > TV effects: [graphics] filters */
     /* (hdr) Display > HDR, HDR brightness, HDR peak brightness: [display] hdr, hdr_paper_white, hdr_peak */
     MENU_ROW_HDR, MENU_ROW_HDR_PAPER, MENU_ROW_HDR_PEAK,
+    MENU_ROW_INTRO,                      /* (fastload) Display > Start-up intro: [game] intro (Skip / Show) */
     MENU_ROW_PREPARE,                    /* (prepall) Graphics > Prepare all levels (Reimagined): an action with a status */
     MENU_ROW_BIND0 = 100,                /* binding rows: MENU_ROW_BIND0 + action */
     MENU_ROW_BIND_RESET = 99,

@@ -64,6 +64,9 @@ RENDER_THREAD = (0x00160B70, "ae5d4b497429d76b28da3ae24690c6b58c68d8e4")  # (pc-
 # (pc-smooth) the display module: per-frame flip after the VBlank, the 2D flip, display init
 DISP_FLIP = (0x0016F590, "2377f5a7364cb5e93071322afcfc7a2ce183597a")     # render thread: VBlank wait, half offset, draw env
 DISP_FLIP2 = (0x0016F6B8, "6bcb49757d6349e31a1774b8202cdae38bb7c228")    # the same for a second draw environment
+SEQ_RUN = (0x001A4E80, "e2a747df082c39e109005187aec7d9cfcedb884a")      # (fastload) run a sequence's next op (the boot sequence 0x2E1E88)
+SCRIPT_COND = (0x001E3890, "aa3e4656da213bbee7efe116416b081bb16aa156")  # (fastload) evaluate a level script's condition
+LEVEL_LOAD = (0x0020E890, "a1d64fd38e1e249357732434a68c2a101d2d9193")   # (fastload) the main loop's per-frame function: level loads
 DISP_INIT = (0x0016F788, "100efdaa85761c7612174dd9172f7cdf4d1f4417")     # display init (field parity word 0x2DEDB8)
 
 PATCHES: list[Patch] = [
@@ -280,7 +283,37 @@ PATCHES: list[Patch] = [
     Patch("movie_layer_end", *MOVIE_PLAY, 0x001B3EB4, "before",
           "movie_layer_ee(0);",
           "the movie player's only return: MOVIE_END"),
-    # (r2-m1) the modern renderer R2 (runtime/r2/r2_capture.c, notes/modern-renderer.md 2.2): render-list hooks. With R2 off
+    # (fastload) PS2_LOAD_LOG=1: the load timeline (runtime/load_log.c, notes/loading.md); off: one test, nothing else
+    Patch("load_log_begin", *LEVEL_LOAD, 0x0020E8D0, "before",
+          "{ void load_log_mark(ps2_ctx*, int); load_log_mark(ctx, 1); }",
+          "the main loop's per-frame function took the pending transition (game +0x3BF0 != 0): the level load starts "
+          "(160E68(1), the world file opened and read, the new level set up)"),
+    Patch("load_log_end", *LEVEL_LOAD, 0x0020EF74, "before",
+          "{ void load_log_mark(ps2_ctx*, int); load_log_mark(ctx, 2); }",
+          "after the load (the boot sequence's next step 0x1A4E80 when it ran): the new level is set up"),
+    Patch("load_log_movie_begin", *MOVIE_PLAY, 0x001B3BD0, "before",
+          "{ void load_log_mark(ps2_ctx*, int); load_log_mark(ctx, 3); }",
+          "entry of the movie player"),
+    Patch("load_log_movie_end", *MOVIE_PLAY, 0x001B3EB4, "before",
+          "{ void load_log_mark(ps2_ctx*, int); load_log_mark(ctx, 4); }",
+          "the movie player's only return"),    # (fastload) Start-up straight to the title screen: [game] intro = skip (runtime/intro.c, notes/loading.md). With
+    # intro = show nothing changes (each function tests the setting first)
+    Patch("intro_movie_queued", *SEQ_RUN, 0x001A4EF4, "after",
+          "{ void intro_movie_queued(ps2_ctx*); intro_movie_queued(ctx); }",
+          "op 0 of a sequence (the boot sequence 0x2E1E88: the legal screen, descriptor 0x2A3868) just queued its movie into "
+          "the playlist 0x2F66B0 (0x1B3A48 appends a 0x40-byte entry, count at +0): Skip takes the entry back, so the "
+          "transition that follows loads without playing it"),
+    Patch("intro_load_end", *LEVEL_LOAD, 0x0020EF74, "before",
+          "{ void intro_load_end(ps2_ctx*); intro_load_end(ctx); }",
+          "a level load is done: the title world (wid 0) arms the opening's skip"),
+    Patch("intro_title_up", *TITLE_UPDATE, 0x001DD964, "before",
+          "{ void intro_title_up(ps2_ctx*); intro_title_up(ctx); }",
+          "the title screen is up and asks for START: the opening is over (nothing more is answered)"),
+    Patch("intro_button", *SCRIPT_COND, 0x001E4050, "before",
+          "{ void intro_button(ps2_ctx*); intro_button(ctx); }",
+          "a level script's button condition (case 'pad button pressed': 0x187D80(0x2DFC00, cond +0x10) -> $v0, copied into "
+          "$s2 in this branch's delay slot): in the title world after its load, the opening's START condition is answered "
+          "pressed once - the game's own skip"),    # (r2-m1) the modern renderer R2 (runtime/r2/r2_capture.c, notes/modern-renderer.md 2.2): render-list hooks. With R2 off
     # ([graphics] renderer_mode = reference, the Original preset) they only read memory and write nothing.
     Patch("r2m_alloc", *RENDER_ALLOC, 0x001CD9D4, "before",
           "{ void r2_cap_alloc(ps2_ctx*); r2_cap_alloc(ctx); }",

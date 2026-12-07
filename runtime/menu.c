@@ -440,6 +440,10 @@ static void build_choices(int id, choices* c) {
         if (!found) add(c, cur, "%d nits", cur);
         break;
     }
+    case MENU_ROW_INTRO:                 /* (fastload) [game] intro */
+        add(c, 1, "Skip");
+        add(c, 0, "Show");
+        break;
     case MENU_ROW_FPS: case MENU_ROW_BACKGROUND: case MENU_ROW_VIBRATION: case MENU_ROW_INVERT_X: case MENU_ROW_INVERT_Y:
     case MENU_ROW_LIGHTBAR: case MENU_ROW_INV_BINO: case MENU_ROW_INV_TURRET:
         add(c, 0, "Off");
@@ -525,6 +529,7 @@ static int row_opt(int id) {
     case MENU_ROW_SPEAKERS: return m_opt("audio", "speakers");
     case MENU_ROW_INV_BINO: return m_opt("game", "invert_binocucom");
     case MENU_ROW_INV_TURRET: return m_opt("game", "invert_turret");
+    case MENU_ROW_INTRO: return m_opt("game", "intro");          /* (fastload) */
     default: return -1;
     }
 }
@@ -1036,6 +1041,10 @@ static int build_rows(int page, menu_row* rows) {
         }
         choice_row(rows, &n, MENU_ROW_FPS, "Show frame rate", "The frame rate in the top left corner of the picture and in the title bar.");
         env_note(last(rows, n), "window", "show_fps");
+        choice_row(rows, &n, MENU_ROW_INTRO, "Start-up intro",   /* (fastload) */
+                   "Skip: the game starts at the title screen, without the legal screen and the opening scene. Show: both, "
+                   "as originally (START skips the opening). Used the next time the game starts.");
+        env_note(last(rows, n), "game", "intro");
         break;
     }
     case MENU_PAGE_AUDIO:
@@ -1203,6 +1212,7 @@ static void reset_page(void) {
         stage_default("graphics", "vsync");
         stage_default("graphics", "pacing");
         stage_default("window", "show_fps");
+        stage_default("game", "intro");      /* (fastload) */
         break;
     case MENU_PAGE_AUDIO:
         stage_default("audio", "master");

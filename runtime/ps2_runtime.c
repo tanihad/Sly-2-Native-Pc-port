@@ -152,6 +152,7 @@ void ps2_hook(ps2_ctx* ctx, uint32_t addr) {
             }
         }
     }
+    { void load_log_transition(ps2_ctx*); if (addr == 0x0022B490u) load_log_transition(ctx); }   /* (fastload) PS2_LOAD_LOG */
     warp_on_call(ctx, addr);
 }
 
@@ -614,6 +615,8 @@ static int dump_wanted(uint32_t vb) {
     return dump_dir && vb % (uint32_t)dump_every == 0 && vb >= dump_from &&
            (!dump_from_rec || (gs_record_first && vb >= gs_record_first));
 }
+
+int ps2_dump_wanted(uint32_t vb) { return dump_wanted(vb); }   /* (fastload.c: a dumped VBlank's picture is never dropped) */
 
 static void dump_picture(const uint32_t* frame, int w, int h, int stride, uint32_t vb, int content43);
 
@@ -1194,6 +1197,7 @@ int main(int argc, char** argv) {
     watch_init();
     if (warp_init()) ps2_hooks_on = 1;
     if (getenv("PS2_HOOK_LOG") && atoi(getenv("PS2_HOOK_LOG")) > 0) ps2_hooks_on = 1;   /* (reimagine2) */
+    { void load_log_start(void); int load_log_on(void); if (load_log_on()) { ps2_hooks_on = 1; load_log_start(); } }   /* (fastload) PS2_LOAD_LOG */
     dump_dir = getenv("PS2_DUMP_FRAMES");
     if (getenv("PS2_DUMP_EVERY")) dump_every = atoi(getenv("PS2_DUMP_EVERY")) > 0 ? atoi(getenv("PS2_DUMP_EVERY")) : 60;
     if (getenv("PS2_DUMP_SECS")) dump_secs = atof(getenv("PS2_DUMP_SECS"));   /* (pc-fps) */

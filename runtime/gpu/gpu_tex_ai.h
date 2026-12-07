@@ -1097,6 +1097,18 @@ static int ra_file_of(ra_item* it) {
     return 0;
 }
 static uint64_t ra_fkey(const ra_item* it) { return it->hash ^ (it->alias ? RA_REFBIT : 0ull); }
+/* (fastload) Is the current level's list ready: 0 no, 1 its own records, 2 all (the title's list is followed by the last played
+ * level's: runtime/intro.c holds the skipped opening until both are built, so the title never shows textures changing and
+ * Resume Game starts with the level's images ready, as the 30 s of the original start-up allowed; fastload.c needs 1)? ra_level_frame checks it every frame until it is: the
+ * list read and queued, and none of its records' images still queued, decoding or decoded but not built (an image that
+ * cannot come - no file, excluded, failed, deferred while shown - does not count). Read by other threads. */
+static volatile LONG ra_own_ready, ra_ready_frame;   /* ready flag, the frame (ra_frame_pub) it was last evaluated in */
+static uint32_t ra_pre_own;                        /* the level's own records at the head of RQ.pre (the title: before the last level's) */
+static volatile LONG ra_uses_pub, ra_frame_pub;   /* (fastload) the last frame's art uses (0: no 3D) and its number */
+int gpu_art_uses(uint32_t* frame) { if (frame) *frame = (uint32_t)ra_frame_pub; return (int)ra_uses_pub; }
+static volatile int ra_boost;                      /* (intro.c) the preloads may take more of a frame: nobody watches it */
+void gpu_ai_preload_boost(int on) { ra_boost = on; }
+int gpu_ai_level_ready(uint32_t* frame) { if (frame) *frame = (uint32_t)ra_ready_frame; return (int)ra_own_ready; }
 /* queue item i for a loader (q 0: on demand, 1: preload); its state is RI_LOAD */
 static void ra_load_push(int32_t i, int q) {
     EnterCriticalSection(&RA.cs);
@@ -1752,7 +1764,7 @@ static void ra_pre_line(const char* why) {
 /* (ra_frame) the level: a change reads its list and queues its images; the list is written now and then */
 static void ra_level_frame(uint32_t uses) {
     RQ.uses_last = uses;
-    if (RQ.on <= 0 || !RQ.nth) return;
+    if (RQ.on <= 0 || !RQ.nth) { ra_own_ready = 2; ra_ready_frame = (LONG)ra_frame_pub; return; }   /* (fastload) nothing to wait for */
     uint32_t w = ra_world_now();
     if (w != RQ.world) {
         if (RA.log || RP.on > 0) ra_pre_line("level left: ");
@@ -1763,6 +1775,7 @@ static void ra_level_frame(uint32_t uses) {
             if (lw) { *lw = w; ra_job j = { RJ_MANI, -1, lw, 0xFFFFFFFFu, 0, 0, 0 }; ra_push(j); }
         }
         RQ.world = w; RQ.wframe = ET.frame; RQ.nrec = 0; RQ.n_new = 0;
+        ra_own_ready = 0; ra_pre_own = 0;   /* (fastload) */
         if (RQ.set) memset(RQ.set, 0, 2u * RA_RECN * sizeof *RQ.set);
         free(RQ.pre); RQ.pre = NULL; RQ.npre = RQ.ipre = 0;
         EnterCriticalSection(&RA.cs);
@@ -1777,6 +1790,7 @@ static void ra_level_frame(uint32_t uses) {
         uint32_t n = RQ.mn;
         ra_rec* r2 = RQ.mbuf2;
         uint32_t n2 = RQ.mn2, lw = RQ.last_world;
+        ra_pre_own = r ? n : 0;          /* (fastload) */
         RQ.mbuf = NULL; RQ.mbuf2 = NULL; RQ.mstate = 0;
         LeaveCriticalSection(&RA.cs);
         for (uint32_t k = 0; r && k < n; k++) ra_rec_add(&r[k]);
@@ -1814,6 +1828,25 @@ static void ra_level_frame(uint32_t uses) {
     }
     if (RQ.dirty && ET.frame - RQ.saved > 3600) ra_level_flush();
     if ((RA.log || RP.on > 0) && ET.frame % 1200 == 0) ra_pre_line("");
+    if (ra_own_ready < 2) {              /* (fastload) the level's own list ready (1)? then also the last level's (2: the title) */
+        uint32_t upto = ra_own_ready ? RQ.npre : ra_pre_own;
+        int ready = !RQ.mstate && RQ.ipre >= upto;
+        for (uint32_t k = 0; ready && RQ.pre && k < upto; k++) {
+            const ra_rec* r = &RQ.pre[k];
+            if (r->lw > 8 || r->lh > 8) continue;
+            et_slot* s = et_slot_of(et_map_find(r->key));
+            if (s && (s->ai || s->hd)) continue;
+            int32_t i = ra_find(r->key, 0);
+            if (i >= 0 && (RA.it[i].st == RI_LOAD || RA.it[i].st == RI_DECODE || RA.it[i].st == RI_LOADED)) ready = 0;
+        }
+        if (ready) {
+            ra_own_ready++;
+            if (ra_own_ready == 1 && upto == RQ.npre) ra_own_ready = 2;
+            if (RA.log || RP.on > 0) gpu_log("ai-pre: frame %u level %u: %s %u listed images are ready (%u frames after the change)", ET.frame, w,
+                                             ra_own_ready == 2 ? "all" : "its own", upto, ET.frame - RQ.wframe);
+        }
+    }
+    ra_ready_frame = (LONG)ra_frame_pub;
 }
 
 /* build the image in upload region r over the Enhanced image of item i (its slot); -1: not now (it is shown: deferred) */
@@ -2151,9 +2184,11 @@ static void ra_frame(int* bound) {
     ID3D11DeviceContext* c = gpu_rt.ctx;
     uint32_t uses = ET.uses;             /* (tex-prebuild) the last frame's art uses: 0 = no 3D (loading, menus) */
     ET.uses = 0;
+    ra_uses_pub = (LONG)uses; ra_frame_pub++;   /* (fastload) PS2_LOAD_LOG */
     ra_pop_frame(uses);
     if (!ra_init()) {
         if (!RA.failed) { gpu_log("ai: cannot create the Reimagined textures' resources: Faithful's textures"); RA.failed = 1; }
+        ra_own_ready = 2; ra_ready_frame = (LONG)ra_frame_pub;   /* (fastload) nothing to wait for */
         return;
     }
     ra_level_frame(uses);
@@ -2201,16 +2236,16 @@ static void ra_frame(int* bound) {
         /* the share of the frame: 256 K texels; while textures wait for their image (the original shows) what the frame leaves
          * of 80 % of its interval, <= 2 ms; while no 3D is drawn (a loading screen, the boot) <= 5 ms */
         uint32_t lim = RA_LOAD_TEXELS, cap = ETB.cap;
-        if (RQ.n_wait || !uses) {
+        if (RQ.n_wait || !uses || ra_boost) {   /* (fastload: ra_boost - the skipped opening waits for the preloads) */
             double hz = frame_rate_target_hz ? frame_rate_target_hz() : 60.0;
             double room = (hz > 1.0 ? 0.8 * 1000.0 / hz : 12.0) -
                           (gpu_frame_ms_last > 0.0 ? gpu_frame_ms_last - ETB.last_ms - RQ.last_ms : 0.0);
-            double mx = uses ? 2.0 : 5.0;
+            double mx = ra_boost ? 8.0 : uses ? 2.0 : 5.0;
             room = room > mx ? mx : room < 0.5 ? 0.5 : room;
             room -= (et_fix_on() ? ETB.ms_per_m : 1.2) * ET.out_frame / 1048576.0;   /* (this frame's Enhanced builds) */
             double t = room / RQ.ms_per_m * 1048576.0;
             uint32_t tl = t > 4194304.0 ? 4194304u : t < 262144.0 ? 262144u : (uint32_t)t;
-            if (uses && tl > (2u << 20)) tl = 2u << 20;
+            if (uses && !ra_boost && tl > (2u << 20)) tl = 2u << 20;
             lim = tl;
             cap = ET.out_frame + tl;
         }

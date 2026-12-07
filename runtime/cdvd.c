@@ -58,7 +58,11 @@ static void put32(uint8_t* out, uint32_t recv_size, uint32_t off, uint32_t v) {
 /* Read `count` 2048-byte sectors starting at `lbn` into a host buffer; 1 on success. The one ISO
  * reader: shared with the native IOP's cdvdman (iop_sif.c, reads into IOP RAM, on the IOP thread)
  * and with snd.c's fallback stream model, so each seek + read holds a lock. */
+void load_log_cd(uint32_t sectors, int64_t ticks);   /* (fastload) load_log.c, PS2_LOAD_LOG */
+
 int cdvd_read_host(uint32_t lbn, uint32_t count, void* dst) {
+    LARGE_INTEGER q0, q1;
+    QueryPerformanceCounter(&q0);
     AcquireSRWLockExclusive(&iso_lock);
     open_iso_locked();
     int ok = 0;
@@ -69,6 +73,8 @@ int cdvd_read_host(uint32_t lbn, uint32_t count, void* dst) {
         ok = fread(dst, SECTOR, count, iso) == count;
     }
     ReleaseSRWLockExclusive(&iso_lock);
+    QueryPerformanceCounter(&q1);
+    load_log_cd(count, q1.QuadPart - q0.QuadPart);
     return ok;
 }
 
