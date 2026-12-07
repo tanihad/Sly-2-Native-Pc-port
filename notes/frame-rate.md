@@ -408,3 +408,10 @@ FreeSync / Adaptive-Sync on, NVIDIA Control Panel "Enable G-SYNC, G-SYNC Compati
 as it comes - or a rate that divides the refresh (165 or 82.5), i.e. "Match display" above 60 (pc-smooth's lock is
 limited to <= 60). Not done: it needs testing on the real display (agent runs cannot take the foreground, so no frame
 statistics), and it trades frame rate (82.5) for evenness: owner's decision.
+
+Gates on the final code (merged with main 0003e21): tests\run_tests.py 16/16; every tests\unit suite (pacing: + test_frame_pace,
+12 checks); gpu_diff_all mixed S=1 28/28; m9_exact S1 + S3 -Game all identical; r2_sweep ep1 / ep3 x tfo, tfb, mf Faithful 6/6
+and Reimagined 6/6 (with -Parallel 1 for ep1: under 3-4 other jobs' games the ep1 runs never reached their dump window,
+'NO DATA', with the pacer on and off alike); reim_stability_gate -Cold PASS (orbit 0.976x, trees 0.997x) and warm PASS (0.98x,
+1.058x) - PS2_FRAME_DT_FIXED, so the pacer is off there; gfx_stress_gate -Cold PASS (1686 changes, 0 crashes; 120 fps,
+pacer on).

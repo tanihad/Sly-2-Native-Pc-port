@@ -3,7 +3,7 @@
 **Goal**: at high refresh (owner: 165 Hz, frame_rate unlimited) motion looks smooth: find what steps or judders above
 60 fps (poses, camera, particles, UV / texture animation, pacing), fix at the source, gameplay timing unchanged.
 
-Status: in progress (branch next/animsmooth from main 8cd7f3b, worktree sly2-worktrees\animsmooth).
+Status: complete (branch next/animsmooth from main 8cd7f3b, merged main 0003e21; worktree sly2-worktrees\animsmooth).
 
 ## Done
 - Probe runtime/anim_probe.c (PS2_ANIM_PROBE=<from>[:<to>], PS2_ANIM_PROBE_CSV): called from r2_trace_frame (patch r2_frame
@@ -40,9 +40,11 @@ VBlank->Present 24-38 -> 1.4-1.8 ms. Notes: frame-rate.md "Smooth motion above 6
   r2_sweep under heavy load from other jobs (4 games): F 4/6 (tfo FAIL with 43 / 176 pictures), R 2/6 NO DATA; an A/B
   flicker_run with PS2_FRAME_PACE=0 vs 1 under that load: NO DATA in both -> load, not the pacer. Rerun under the lock.
 
-## Next
-1. reim_stability_gate warm + -Cold, gfx_stress_gate -Cold (lock).
-2. Clean build dir (keep build\rel\sly2.exe), checkpoint complete, report.
+## Final gates (merged code)
+- run_tests 16/16, units 0 failed, gpu_diff_all 28/28, m9_exact S1+S3 -Game identical, r2_sweep F 6/6 + R 6/6 (ep1 rerun
+  with -Parallel 1 alone: under other jobs' load ep1 never reached its dump window, NO DATA with pacer on and off),
+  reim_stability -Cold PASS (0.976x / 0.997x), warm PASS (0.98x / 1.058x), gfx_stress -Cold PASS (1686 changes, 0 crashes).
+
 ## Findings / traps
 - Worktree has no tools/: dot-source C:\Users\tanih\Projects\sly2-decomp\scripts\env.ps1 for git / clang, then cd here.
 - Running a new script of mine that sets env vars was denied by the permission classifier twice; running the existing
