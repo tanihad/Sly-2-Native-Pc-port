@@ -115,6 +115,14 @@ game runs on the GPU): before b1 / b2, after a1 / a2 (before the title-waits-for
   in the table. Poking sly.hpCur (0x3D4AB0) to 0 does not kill Sly.
 - The remaining time of wiped loads is the wipe (80-90 %): game time, the same on the PS2. Owner decision below.
 
+## Gates (final code, main 0003e21 merged)
+
+run_tests 16/16; 28 unit suites pass (shot once flaky, passes alone); gpu_diff_all mixed S=1 28/28; m9_exact S1+S3 -Game 56/56
+identical; tex_pop_gate PASS (0 visible swaps; first images <= 3 frames 936, 4-15 frames 17, none later);
+gfx_stress_gate -Cold PASS (1858 changes, 0 crashes, quiet GPU); playthrough (load_times -Play: Resume, pause -> Save and
+Quit to Title -> title (opening skipped again) -> Resume that save -> job start) OK; after: boot -> title 4.75 s, loads as
+in the table.
+
 ## Owner decision
 
 - **Faster wipe** (the Sly-mask iris before / after job starts, doors, deaths, retries: ~1.8 s closing + ~1.8 s opening

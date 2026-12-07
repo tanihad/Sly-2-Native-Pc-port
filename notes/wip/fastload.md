@@ -1,5 +1,7 @@
 # fastload: skip intro logos, faster loading
 
+**Status: complete** (2026-12-07)
+
 **Goal**: Options entry to skip the boot's logo/legal movie (+ the opening intro) straight to the title; measure every load
 type on the owner's settings and cut what is artificial. Worktree sly2-worktrees\fastload, branch next/fastload (from
 main 8cd7f3b).
@@ -20,12 +22,11 @@ main 8cd7f3b).
   tex_pop_gate PASS (0 visible), gfx_stress_gate -Cold PASS (1995 changes). Main 0003e21 merged (61c0292, menu.h conflict:
   both rows kept).
 
-## In progress
-- Final gates on the merged tree: run_tests 16/16; unit suites, gpu_diff_all, m9_exact running; then a locked session
-  (tex_pop, gfx_stress -Cold, a5 + apl2 playthrough) on the merged exe.
+- Final gates on the merged tree (61c0292 + 81ed0a7): all pass (notes/loading.md "Gates"). Build dir cleaned (only
+  build\rel\sly2.exe kept).
 
 ## Next
-1. progress.md entry, cleanup (build dir: keep build\rel\sly2.exe), Status: complete, final commit, report.
+- (owner) a 2x wipe option? Open item: title START ignored under GPU starvation by other agents' games (notes/loading.md).
 
 ## Findings / traps
 - Movie skip exists in the game (0x1B3DB4 mask 0x91F) except movie 0x2A39A8 on first view per session (flag 0x2F68F8).
