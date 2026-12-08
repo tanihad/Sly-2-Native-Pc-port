@@ -290,12 +290,14 @@ static void state_write(const char* s) {
     FILE* f = _wfopen(p, L"wb");
     if (f) { fprintf(f, "%s\n", s); fclose(f); }
 }
+static int state_missing;               /* (no state.txt yet: the default applies - prepare_init) */
 static int state_read(void) {
     wchar_t p[700];
     ppath(L"state.txt", p, 700);
     FILE* f = _wfopen(p, L"rb");
     char l[32] = "";
-    if (!f) return 1;                    /* (owner 2026-12-07: on by default - no state yet = preparing; Stop in the menu
+    state_missing = !f;
+    if (!f) return 1;                   /* (owner 2026-12-07: on by default - no state yet = preparing; Stop in the menu
                                           * writes "off", which is remembered) */
     if (!fgets(l, sizeof l, f)) l[0] = 0;
     fclose(f);
@@ -588,12 +590,18 @@ void prepare_stop(void) {
 }
 
 void prepare_init(int headless) {
-    (void)headless;
     if (prepare_child_on()) { child_init(); return; }
     worlds_init();
     if (!gpu_ai_cache_dir || !paths_init()) return;
     M.t_start = GetTickCount64();
     M.wanted = state_read();
+    /* (on by default only for the player's own game: a headless run or a script's run with its own folder (PS2_USER_DIR)
+     * never starts it by itself - tests and gates stay unloaded. PS2_PREPARE_AUTO=0|1 overrides) */
+    if (M.wanted == 1 && state_missing) {
+        const char* a = getenv("PS2_PREPARE_AUTO");
+        int autoon = a && *a ? *a == '1' : !headless && !getenv("PS2_USER_DIR");
+        if (!autoon) M.wanted = 0;
+    }
     const char* e = getenv("PS2_PREPARE_START");   /* (tests: as the menu's Start) */
     if (e && *e == '1' && M.wanted != 2) { M.wanted = 1; state_write("on"); M.t_start = 0; }
     progress_read(&M.pg);

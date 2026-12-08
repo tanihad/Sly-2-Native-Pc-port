@@ -172,7 +172,11 @@ int r2_tess_level(void) {
     static int env = -2;
     if (env == -2) { const char* e = getenv("PS2_REIM_TESS"); env = e && *e ? atoi(e) : -1; }
     if (env >= 0) return env > 3 ? 3 : env;
-    return tess_cfg < 0 ? 2 : tess_cfg;
+    /* (2026-12-07) off by default: the owner found Sly's outline looked wrong with it (the curved outline lines don't sit
+     * cleanly on the rounded silhouette - sketchy / floating at the tail and edges). PS2_REIM_TESS=1..3 opts in; the
+     * Quality's level (tess_cfg) applies again once the outlines are fixed */
+    (void)tess_cfg;
+    return 0;
 }
 
 static void curve_prep(st_t* s, uint32_t X) {      /* before the batch's skinning */
