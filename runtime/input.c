@@ -358,6 +358,9 @@ static BOOL CALLBACK do_init(PINIT_ONCE once, PVOID param, PVOID* ctx) {
     if (!cfg_ready) input_config_reload();
     const char* off = getenv("PS2_INPUT_DEVICES");           /* "0": no controller is opened at all (scripts/disc_art.py's */
     if (off && off[0] == '0') return TRUE;                    /* headless capture: no stray presses, light bar or rumble) */
+    if (!(off && *off) && getenv("PS2_HEADLESS")) return TRUE;   /* (2026-12-08) headless runs (scripts, gates, agents) never
+                                       * open the PC's real controllers: the owner's DualSense took over a scripted run's
+                                       * port 0. PS2_INPUT_DEVICES=1 opens them anyway */
     xi_load();
     if (xi_get)
         for (DWORD s = 0; s < XUSER_MAX_COUNT; s++) if (xi_read(s, NULL)) xi_connect(s);   /* ready from the first frame */
