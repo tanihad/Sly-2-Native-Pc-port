@@ -207,7 +207,8 @@ excluded or unreadable one is deleted too. The cache files are written via `<nam
 **Look switches.** The builds need the Reimagined textures on in the player's game; a switch to Faithful / Retro pauses
 them (the sources wait), the census goes on (it has its own settings - no process restarted on every switch).
 
-**Resume, stop, done.** `<cache>\prepare\state.txt` = on / off / done. "on" continues at the next start of the game
+**Resume, stop, done.** `<cache>\prepare\state.txt` = on / off / done; no file = on (2026-12-07, the owner: on by
+default - it starts by itself with Reimagined; Stop in the menu writes "off", remembered). "on" continues at the next start of the game
 (20 s after it, so the boot is not slowed); the census skips the levels already done (a level is looked at again if the
 game was quit or stopped during it - nothing else is lost: every image and source is already a file). If the census
 process itself ends unfinished (a crash), the game writes "crash <w>", starts it again (at most 5 times; a level that

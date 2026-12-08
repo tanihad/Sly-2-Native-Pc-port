@@ -295,8 +295,11 @@ static int state_read(void) {
     ppath(L"state.txt", p, 700);
     FILE* f = _wfopen(p, L"rb");
     char l[32] = "";
-    if (f) { if (!fgets(l, sizeof l, f)) l[0] = 0; fclose(f); }
-    return !strncmp(l, "on", 2) ? 1 : !strncmp(l, "done", 4) ? 2 : 0;
+    if (!f) return 1;                    /* (owner 2026-12-07: on by default - no state yet = preparing; Stop in the menu
+                                          * writes "off", which is remembered) */
+    if (!fgets(l, sizeof l, f)) l[0] = 0;
+    fclose(f);
+    return !strncmp(l, "off", 3) ? 0 : !strncmp(l, "done", 4) ? 2 : 1;
 }
 
 static int reimagined_on(void) {
